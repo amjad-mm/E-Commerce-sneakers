@@ -15,7 +15,19 @@ using SoleRaw.Api.Models;
 using SoleRaw.Api.Security;
 using SoleRaw.Api.Services;
 
-var builder = WebApplication.CreateBuilder(args);
+var importProductsRequested = args.Any(arg =>
+  string.Equals(arg, "--import-products", StringComparison.OrdinalIgnoreCase));
+var webArgs = importProductsRequested
+  ? args.Where(arg => !string.Equals(arg, "--import-products", StringComparison.OrdinalIgnoreCase)).ToArray()
+  : args;
+
+var builder = WebApplication.CreateBuilder(webArgs);
+
+if (importProductsRequested)
+{
+  await ProductImportCommand.RunAsync(builder.Configuration, builder.Environment.ContentRootPath, webArgs);
+  return;
+}
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
   ?? throw new InvalidOperationException("ConnectionStrings:DefaultConnection is not configured.");
