@@ -1,42 +1,61 @@
 import { createReducer, on } from '@ngrx/store';
-import { CartItem } from '../models/cart.model';
+import { CartSnapshot } from '../models/cart.model';
 import * as CartActions from './cart.actions';
-import { MAX_ITEM_QUANTITY } from '../constants/commerce.constants';
 
-export interface CartState {
-  items: CartItem[];
+export interface CartState extends CartSnapshot {
+  isLoading: boolean;
+  pendingMutations: number;
+  initialized: boolean;
+  error: string | null;
 }
 
 export const initialCartState: CartState = {
-  items: []
+  items: [],
+  totalQuantity: 0,
+  subtotal: 0,
+  total: 0,
+  isLoading: false,
+  pendingMutations: 0,
+  initialized: false,
+  error: null
 };
 
 export const cartReducer = createReducer(
   initialCartState,
-  on(CartActions.hydrateCart, (_state, { items }) => ({ items })),
-  on(CartActions.addToCart, (state, { product }) => {
-    const existingItem = state.items.find((item) => String(item.product.id) === String(product.id));
-
-    return existingItem
-      ? {
-          ...state,
-          items: state.items.map((item) => String(item.product.id) === String(product.id)
-            ? { ...item, quantity: Math.min(item.quantity + 1, MAX_ITEM_QUANTITY) }
-            : item)
-        }
-      : { ...state, items: [...state.items, { product, quantity: 1 }] };
-  }),
-  on(CartActions.updateQuantity, (state, { productId, quantity }) => quantity <= 0
-    ? { ...state, items: state.items.filter((item) => String(item.product.id) !== String(productId)) }
-    : {
-        ...state,
-        items: state.items.map((item) => String(item.product.id) === String(productId)
-          ? { ...item, quantity: Math.min(Math.max(1, Math.floor(quantity)), MAX_ITEM_QUANTITY) }
-          : item)
-      }),
-  on(CartActions.removeFromCart, (state, { productId }) => ({
+  on(CartActions.resetCart, () => ({ ...initialCartState })),
+  on(CartActions.loadCart, (state) => ({
     ...state,
-    items: state.items.filter((item) => String(item.product.id) !== String(productId))
+    isLoading: true,
+    error: null
   })),
-  on(CartActions.clearCart, (state) => ({ ...state, items: [] }))
+  on(CartActions.loadCartSuccess, (state, { cart }) => ({
+    ...state,
+    ...cart,
+    isLoading: false,
+    initialized: true,
+    error: null
+  })),
+  on(CartActions.loadCartFailure, (state, { error }) => ({
+    ...state,
+    isLoading: false,
+    error
+  })),
+  on(CartActions.cartMutationStarted, (state) => ({
+    ...state,
+    isLoading: false,
+    pendingMutations: state.pendingMutations + 1,
+    error: null
+  })),
+  on(CartActions.cartMutationSuccess, (state, { cart }) => ({
+    ...state,
+    ...cart,
+    pendingMutations: Math.max(0, state.pendingMutations - 1),
+    initialized: true,
+    error: null
+  })),
+  on(CartActions.cartMutationFailure, (state, { error }) => ({
+    ...state,
+    pendingMutations: Math.max(0, state.pendingMutations - 1),
+    error
+  }))
 );

@@ -1,19 +1,14 @@
-import { AsyncPipe, CurrencyPipe, DatePipe, UpperCasePipe } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { CurrencyPipe, DatePipe, UpperCasePipe } from '@angular/common';
+import { Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { Store } from '@ngrx/store';
-import { combineLatest, take } from 'rxjs';
+import { take } from 'rxjs';
 import { Order } from '../../core/models/order.model';
 import { OrderService } from '../../core/service/order.service';
-import { AuthState } from '../../core/store/auth.reducer';
-import { selectCurrentUser } from '../../core/store/auth.selectors';
-import { OrderState } from '../../core/store/order.reducer';
-import { selectOrders } from '../../core/store/order.selectors';
 
 @Component({
   selector: 'app-orders',
   standalone: true,
-  imports: [AsyncPipe, CurrencyPipe, DatePipe, UpperCasePipe, RouterLink],
+  imports: [CurrencyPipe, DatePipe, UpperCasePipe, RouterLink],
   template: `
     <main class="sr-orders">
       <div class="sr-orders__inner">
@@ -38,6 +33,17 @@ import { selectOrders } from '../../core/store/order.selectors';
         @if (isLoading) {
           <div class="sr-loading-state">
             <p>// RETRIEVING DISPATCH RECORDS FROM ARCHIVE...</p>
+          </div>
+        } @else if (hasError) {
+          <div class="sr-empty-orders">
+            <div class="sr-empty-box">
+              <span class="sr-empty-code">[ARCHIVE_LINK_ERROR]</span>
+              <h2>ORDERS UNAVAILABLE</h2>
+              <p>{{ errorMessage }}</p>
+              <button type="button" class="sr-btn sr-btn--primary sr-mt-4" (click)="retry()">
+                RETRY ARCHIVE SYNC →
+              </button>
+            </div>
           </div>
         } @else if (orders.length === 0) {
           <div class="sr-empty-orders">
@@ -70,13 +76,13 @@ import { selectOrders } from '../../core/store/order.selectors';
                 <!-- Product thumbnails preview -->
                 <div class="sr-order-card__body">
                   <div class="sr-thumbnails-grid">
-                    @for (item of order.items; track item.product.id) {
+                    @for (item of order.items; track $index) {
                       <div class="sr-thumb-item">
-                        <img [src]="item.product.image" [alt]="item.product.name" (error)="onImgError($event)" />
+                        <img [src]="item.image || item.product.image" [alt]="item.productName || item.product.name" (error)="onImgError($event)" />
                         <div class="sr-thumb-info">
-                          <strong class="sr-thumb-name">{{ item.product.name }}</strong>
-                          <span class="sr-thumb-brand">{{ item.product.brand || 'SOLE//RAW' }}</span>
-                          <span class="sr-thumb-qty">QTY: {{ item.quantity }} × {{ item.product.price | currency:'INR':'symbol':'1.0-0' }}</span>
+                          <strong class="sr-thumb-name">{{ item.productName || item.product.name }}</strong>
+                          <span class="sr-thumb-brand">{{ item.brand || item.product.brand || 'SOLE//RAW' }}</span>
+                          <span class="sr-thumb-qty">QTY: {{ item.quantity }} × {{ (item.unitPrice ?? item.product.price) | currency:'INR':'symbol':'1.0-0' }}</span>
                         </div>
                       </div>
                     }
@@ -90,7 +96,11 @@ import { selectOrders } from '../../core/store/order.selectors';
                     </div>
                     <div class="sr-card-row">
                       <span>PAYMENT PROTOCOL:</span>
-                      <b>{{ order.paymentMethod === 'cash-on-delivery' ? 'COD' : 'ONLINE' }}</b>
+                      <b>{{ paymentMethodLabel(order.paymentMethod) }}</b>
+                    </div>
+                    <div class="sr-card-row">
+                      <span>PAYMENT STATUS:</span>
+                      <b>{{ (order.paymentStatus || 'pending') | uppercase }}</b>
                     </div>
                     <div class="sr-card-row sr-card-row--total">
                       <span>VALUATION:</span>
@@ -104,6 +114,30 @@ import { selectOrders } from '../../core/store/order.selectors';
                 </div>
               </article>
             }
+          </div>
+
+          <div class="sr-orders__pagination">
+            <span class="sr-page-info">
+              SHOWING {{ pageStart }}–{{ pageEnd }} OF {{ totalCount }} // PAGE {{ page }} OF {{ totalPages || 1 }}
+            </span>
+            <div class="sr-page-actions">
+              <button
+                type="button"
+                class="sr-btn sr-btn--dark"
+                [disabled]="!hasPreviousPage || isLoading"
+                (click)="previousPage()"
+              >
+                ← PREVIOUS
+              </button>
+              <button
+                type="button"
+                class="sr-btn sr-btn--dark"
+                [disabled]="!hasNextPage || isLoading"
+                (click)="nextPage()"
+              >
+                NEXT →
+              </button>
+            </div>
           </div>
         }
       </div>
@@ -319,6 +353,19 @@ import { selectOrders } from '../../core/store/order.selectors';
     .sr-empty-box h2 { margin: 12px 0 8px; font-size: 24px; font-weight: 900; }
     .sr-empty-box p { font-size: 14px; color: #555; line-height: 1.5; margin: 0; }
     .sr-loading-state { text-align: center; padding: 48px 0; font: 800 12px 'Courier New', monospace; }
+    .sr-orders__pagination {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-top: 28px;
+      padding-top: 18px;
+      border-top: 1px solid #111;
+    }
+    .sr-page-info { font: 800 11px 'Courier New', monospace; color: #555; }
+    .sr-page-actions { display: flex; gap: 10px; }
+    .sr-page-actions .sr-btn:disabled { opacity: .35; cursor: not-allowed; }
 
     @media (max-width: 860px) {
       .sr-order-card__body { grid-template-columns: 1fr; }
@@ -330,48 +377,106 @@ import { selectOrders } from '../../core/store/order.selectors';
     }
   `]
 })
-export class OrdersComponent implements OnInit {
-  private readonly store = inject(Store<{ auth: AuthState; orders: OrderState }>);
+export class OrdersComponent implements OnInit, OnDestroy {
   private readonly orderService = inject(OrderService);
-
-  readonly currentUser$ = this.store.select(selectCurrentUser);
-  readonly storeOrders$ = this.store.select(selectOrders);
+  private sessionVersion = 0;
 
   orders: Order[] = [];
   isLoading = true;
+  hasError = false;
+  errorMessage = '';
+  page = 1;
+  pageSize = 10;
+  totalCount = 0;
+  totalPages = 0;
+  hasPreviousPage = false;
+  hasNextPage = false;
 
   ngOnInit(): void {
-    this.currentUser$.pipe(take(1)).subscribe((currentUser) => {
-      if (currentUser) {
-        this.fetchOrders(currentUser.email);
-      } else {
+    this.fetchOrders(1);
+  }
+
+  ngOnDestroy(): void {
+    this.sessionVersion += 1;
+  }
+
+  fetchOrders(page: number): void {
+    if (page < 1) {
+      return;
+    }
+
+    const sessionVersion = this.sessionVersion;
+    this.isLoading = true;
+    this.hasError = false;
+    this.errorMessage = '';
+
+    this.orderService.getOrders(page, this.pageSize).pipe(take(1)).subscribe({
+      next: (result) => {
+        if (sessionVersion !== this.sessionVersion) {
+          return;
+        }
+
+        this.orders = result.items || [];
+        this.page = result.page;
+        this.pageSize = result.pageSize;
+        this.totalCount = result.totalCount;
+        this.totalPages = result.totalPages;
+        this.hasPreviousPage = result.hasPreviousPage;
+        this.hasNextPage = result.hasNextPage;
+        this.isLoading = false;
+      },
+      error: (error: unknown) => {
+        if (sessionVersion !== this.sessionVersion) {
+          return;
+        }
+
+        this.orders = [];
+        this.hasError = true;
+        this.errorMessage = this.describeLoadError(error);
         this.isLoading = false;
       }
     });
   }
 
-  fetchOrders(userEmail: string): void {
-    this.isLoading = true;
-    combineLatest([
-      this.orderService.getOrdersByUser(userEmail),
-      this.storeOrders$
-    ]).pipe(take(1)).subscribe({
-      next: ([apiOrders, storeOrders]) => {
-        const storeUserOrders = (storeOrders || []).filter((o) => o.userEmail === userEmail);
-        const map = new Map<string, Order>();
-        [...storeUserOrders, ...(apiOrders || [])].forEach((ord) => map.set(ord.id, ord));
-        this.orders = Array.from(map.values()).sort(
-          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        );
-        this.isLoading = false;
-      },
-      error: () => {
-        this.storeOrders$.pipe(take(1)).subscribe((storeOrders) => {
-          this.orders = (storeOrders || []).filter((o) => o.userEmail === userEmail);
-          this.isLoading = false;
-        });
-      }
-    });
+  retry(): void {
+    if (!this.isLoading) {
+      this.fetchOrders(this.page);
+    }
+  }
+
+  previousPage(): void {
+    if (this.hasPreviousPage && !this.isLoading) {
+      this.fetchOrders(this.page - 1);
+    }
+  }
+
+  nextPage(): void {
+    if (this.hasNextPage && !this.isLoading) {
+      this.fetchOrders(this.page + 1);
+    }
+  }
+
+  get pageStart(): number {
+    return this.totalCount === 0 ? 0 : (this.page - 1) * this.pageSize + 1;
+  }
+
+  get pageEnd(): number {
+    return Math.min(this.page * this.pageSize, this.totalCount);
+  }
+
+  paymentMethodLabel(method: Order['paymentMethod']): string {
+    switch (method) {
+      case 'cash-on-delivery':
+        return 'COD';
+      case 'upi':
+        return 'UPI';
+      case 'card':
+        return 'CARD';
+      case 'online-payment':
+        return 'ONLINE';
+      default:
+        return String(method || '').toUpperCase();
+    }
   }
 
   onImgError(event: Event): void {
@@ -379,5 +484,16 @@ export class OrdersComponent implements OnInit {
     if (target) {
       target.src = '/asset/products/product1.png';
     }
+  }
+
+  private describeLoadError(error: unknown): string {
+    const httpError = error as { status?: number; error?: { detail?: string } };
+    if (httpError?.status === 401) {
+      return 'Your session has expired. Please sign in again to view your orders.';
+    }
+    if (httpError?.status === 0) {
+      return 'Unable to reach the store. Please check your connection and retry.';
+    }
+    return httpError?.error?.detail || 'Unable to load your order history. Please retry.';
   }
 }

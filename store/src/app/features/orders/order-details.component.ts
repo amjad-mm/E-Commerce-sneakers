@@ -1,11 +1,15 @@
 import { AsyncPipe, CurrencyPipe, DatePipe, UpperCasePipe } from '@angular/common';
 import { Component, inject } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { Store } from '@ngrx/store';
-import { catchError, map, of, switchMap } from 'rxjs';
+import { Observable, catchError, map, of, startWith, switchMap } from 'rxjs';
+import { Order } from '../../core/models/order.model';
 import { OrderService } from '../../core/service/order.service';
-import { OrderState } from '../../core/store/order.reducer';
-import { selectOrders } from '../../core/store/order.selectors';
+
+interface OrderDetailViewState {
+  loading: boolean;
+  order: Order | null;
+  error: string;
+}
 
 @Component({
   selector: 'app-order-details',
@@ -20,7 +24,8 @@ import { selectOrders } from '../../core/store/order.selectors';
           <span class="sr-order-details__badge">[AUTHENTICATED DISPATCH RECORD]</span>
         </div>
 
-        @if (order$ | async; as order) {
+        @if (viewState$ | async; as state) {
+          @if (state.order; as order) {
           <header class="sr-order-details__header">
             <div>
               <div class="sr-order-eyebrow">
@@ -52,17 +57,17 @@ import { selectOrders } from '../../core/store/order.selectors';
 
                 <div class="sr-panel__body sr-p-0">
                   <div class="sr-items-table">
-                    @for (item of order.items; track item.product.id) {
+                    @for (item of order.items; track $index) {
                       <div class="sr-item-row">
-                        <img [src]="item.product.image" [alt]="item.product.name" class="sr-item-img" (error)="onImgError($event)" />
+                        <img [src]="item.image || item.product.image" [alt]="item.productName || item.product.name" class="sr-item-img" (error)="onImgError($event)" />
                         <div class="sr-item-details">
-                          <span class="sr-item-brand">{{ item.product.brand || 'SOLE//RAW' }}</span>
-                          <h3 class="sr-item-name">{{ item.product.name }}</h3>
-                          <span class="sr-item-sku">SKU: {{ item.product.sku || 'RAW-SPEC-01' }}</span>
+                          <span class="sr-item-brand">{{ item.brand || item.product.brand || 'SOLE//RAW' }}</span>
+                          <h3 class="sr-item-name">{{ item.productName || item.product.name }}</h3>
+                          <span class="sr-item-sku">SKU: {{ item.sku || item.product.sku || 'RAW-SPEC-01' }}</span>
                         </div>
                         <div class="sr-item-pricing">
-                          <span class="sr-item-unit">{{ item.product.price | currency:'INR':'symbol':'1.0-0' }} × {{ item.quantity }}</span>
-                          <strong class="sr-item-subtotal">{{ item.product.price * item.quantity | currency:'INR':'symbol':'1.0-0' }}</strong>
+                          <span class="sr-item-unit">{{ (item.unitPrice ?? item.product.price) | currency:'INR':'symbol':'1.0-0' }} × {{ item.quantity }}</span>
+                          <strong class="sr-item-subtotal">{{ (item.lineTotal ?? ((item.unitPrice ?? item.product.price) * item.quantity)) | currency:'INR':'symbol':'1.0-0' }}</strong>
                         </div>
                       </div>
                     }
@@ -91,10 +96,10 @@ import { selectOrders } from '../../core/store/order.selectors';
                   <div class="sr-panel__body">
                     <div class="sr-payment-badge">
                       <span class="sr-dot"></span>
-                      {{ order.paymentMethod === 'cash-on-delivery' ? 'CASH ON DELIVERY (COD)' : 'ONLINE AUTHORIZATION (DEMO)' }}
+                      {{ paymentMethodLabel(order.paymentMethod) }} // PAYMENT {{ (order.paymentStatus || 'pending') | uppercase }}
                     </div>
                     <p class="sr-payment-note">
-                      Fulfillment handled by RAW_EXPRESS. 256-bit encrypted transaction receipt.
+                      Payment is recorded with the selected method and remains pending. No online payment is processed by this store.
                     </p>
                   </div>
                 </section>
@@ -111,15 +116,17 @@ import { selectOrders } from '../../core/store/order.selectors';
                   <div class="sr-breakdown-rows">
                     <div class="sr-breakdown-row">
                       <span>ITEMS SUBTOTAL</span>
-                      <b>{{ order.total | currency:'INR':'symbol':'1.0-0' }}</b>
+                      <b>{{ (order.subtotal ?? order.total) | currency:'INR':'symbol':'1.0-0' }}</b>
                     </div>
                     <div class="sr-breakdown-row">
-                      <span>EXPRESS COURIER</span>
-                      <b class="sr-lime-bold">COMPLIMENTARY</b>
+                      <span>SHIPPING CHARGE</span>
+                      <b [class.sr-lime-bold]="(order.shippingCharge ?? 0) === 0">
+                        {{ (order.shippingCharge ?? 0) === 0 ? 'COMPLIMENTARY' : (order.shippingCharge | currency:'INR':'symbol':'1.0-0') }}
+                      </b>
                     </div>
                     <div class="sr-breakdown-row">
-                      <span>GST / TAXES</span>
-                      <b>INCLUDED (0%)</b>
+                      <span>PAYMENT STATUS</span>
+                      <b>{{ (order.paymentStatus || 'pending') | uppercase }}</b>
                     </div>
                   </div>
 
@@ -149,14 +156,20 @@ import { selectOrders } from '../../core/store/order.selectors';
               </div>
             </aside>
           </div>
-        } @else {
-          <div class="sr-not-found-box">
-            <h2>ORDER NOT FOUND</h2>
-            <p>The requested order reference could not be located in our active telemetry records.</p>
-            <a routerLink="/orders" class="sr-btn sr-btn--primary sr-mt-4">
-              ← VIEW ALL MY ORDERS
-            </a>
-          </div>
+          } @else if (state.loading) {
+            <div class="sr-not-found-box">
+              <h2>LOADING ORDER...</h2>
+              <p>// RETRIEVING AUTHENTICATED DISPATCH RECORD...</p>
+            </div>
+          } @else {
+            <div class="sr-not-found-box">
+              <h2>ORDER NOT FOUND</h2>
+              <p>{{ state.error || 'The requested order reference could not be located in our active telemetry records.' }}</p>
+              <a routerLink="/orders" class="sr-btn sr-btn--primary sr-mt-4">
+                ← VIEW ALL MY ORDERS
+              </a>
+            </div>
+          }
         }
       </div>
     </main>
@@ -384,29 +397,64 @@ import { selectOrders } from '../../core/store/order.selectors';
 export class OrderDetailsComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly orderService = inject(OrderService);
-  private readonly store = inject(Store<{ orders: OrderState }>);
 
-  readonly order$ = this.route.paramMap.pipe(
-    switchMap((params) => {
-      const orderId = params.get('id');
-      if (!orderId) return of(null);
+  readonly viewState$: Observable<OrderDetailViewState> = this.route.paramMap.pipe(
+    map((params) => params.get('id')),
+    switchMap((orderId) => {
+      if (!orderId) {
+        return of<OrderDetailViewState>({
+          loading: false,
+          order: null,
+          error: 'No order reference was provided.'
+        });
+      }
 
       return this.orderService.getOrderById(orderId).pipe(
-        catchError(() => {
-          // Fallback to NgRx store orders
-          return this.store.select(selectOrders).pipe(
-            map((orders) => orders.find((o) => o.id === orderId) || null)
-          );
-        })
+        map((order) => ({ loading: false, order, error: '' })),
+        catchError((error: unknown) => of<OrderDetailViewState>({
+          loading: false,
+          order: null,
+          error: this.describeOrderLoadError(error)
+        })),
+        startWith<OrderDetailViewState>({ loading: true, order: null, error: '' })
       );
     })
   );
+
+  paymentMethodLabel(method: Order['paymentMethod']): string {
+    switch (method) {
+      case 'cash-on-delivery':
+        return 'CASH ON DELIVERY (COD)';
+      case 'upi':
+        return 'UPI PAYMENT';
+      case 'card':
+        return 'CARD PAYMENT';
+      case 'online-payment':
+        return 'ONLINE PAYMENT';
+      default:
+        return String(method || '').toUpperCase();
+    }
+  }
 
   onImgError(event: Event): void {
     const target = event.target as HTMLImageElement;
     if (target) {
       target.src = '/asset/products/product1.png';
     }
+  }
+
+  private describeOrderLoadError(error: unknown): string {
+    const httpError = error as { status?: number; error?: { detail?: string } };
+    if (httpError?.status === 404) {
+      return 'The requested order does not exist for the current account.';
+    }
+    if (httpError?.status === 401) {
+      return 'Your session has expired. Please sign in again.';
+    }
+    if (httpError?.status === 0) {
+      return 'Unable to reach the store. Please check your connection and retry.';
+    }
+    return httpError?.error?.detail || 'Unable to load this order right now. Please retry.';
   }
 }
 

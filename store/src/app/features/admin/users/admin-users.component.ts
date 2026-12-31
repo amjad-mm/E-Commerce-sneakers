@@ -7,6 +7,7 @@ import { AuthService } from '../../../core/service/auth.service';
 import { OrderService } from '../../../core/service/order.service';
 import { NotificationService } from '../../../core/service/notification.service';
 import { User } from '../../../core/models/user.models';
+import { CreateUserRequest } from '../../../core/models/auth.models';
 import { Order } from '../../../core/models/order.model';
 import { AuthState } from '../../../core/store/auth.reducer';
 import { selectCurrentUser } from '../../../core/store/auth.selectors';
@@ -275,7 +276,11 @@ export class AdminUsersComponent implements OnInit {
       !this.newUser.email.trim() ||
       !this.isValidEmail(this.newUser.email) ||
       !this.newUser.password ||
-      this.newUser.password.length < 6
+      this.newUser.password.length < 8 ||
+      !/[A-Z]/.test(this.newUser.password) ||
+      !/[a-z]/.test(this.newUser.password) ||
+      !/\d/.test(this.newUser.password) ||
+      !/[^A-Za-z0-9]/.test(this.newUser.password)
     ) {
       this.notificationService.show('Please complete all required fields correctly.', 'error');
       return;
@@ -292,13 +297,12 @@ export class AdminUsersComponent implements OnInit {
 
     this.isSubmittingNewUser = true;
 
-    const payload: User = {
+    const payload: CreateUserRequest = {
       name: this.newUser.name.trim(),
       email: this.newUser.email.trim().toLowerCase(),
       phone: this.newUser.phone.trim() || undefined,
       role: this.newUser.role,
-      password: this.newUser.password,
-      isBlocked: false
+      password: this.newUser.password
     };
 
     this.authService.createUser(payload).subscribe({
@@ -351,7 +355,7 @@ export class AdminUsersComponent implements OnInit {
     const newBlockedState = !targetUser.isBlocked;
     const userId = targetUser.id;
 
-    this.authService.updateUser(userId, { isBlocked: newBlockedState }).subscribe({
+    this.authService.setUserBlocked(userId, newBlockedState).subscribe({
       next: () => {
         targetUser.isBlocked = newBlockedState;
 
@@ -362,7 +366,7 @@ export class AdminUsersComponent implements OnInit {
             if (raw) {
               const u = JSON.parse(raw);
               if (u.email && targetUser.email && u.email.toLowerCase() === targetUser.email.toLowerCase()) {
-                localStorage.removeItem('currentUser');
+                this.authService.clearSession();
               }
             }
           } catch {}

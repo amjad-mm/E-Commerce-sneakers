@@ -18,63 +18,78 @@
         </p>
       </div>
 
-      @if (order$ | async; as order) {
-        <!-- Order ID pill -->
-        <div class="sr-receipt__id-block">
-          <span class="sr-id-label">TRANSACTION IDENTIFIER</span>
-          <span class="sr-id-number">{{ order.id }}</span>
-        </div>
-
-        <!-- Details Grid -->
-        <div class="sr-receipt__grid">
-          <div class="sr-receipt-item">
-            <span class="sr-receipt-label">RECIPIENT CADRE</span>
-            <strong>{{ order.customerName }}</strong>
-            <small>{{ order.phone }}</small>
+      @if (viewState$ | async; as state) {
+        @if (state.order; as order) {
+          <!-- Order ID pill -->
+          <div class="sr-receipt__id-block">
+            <span class="sr-id-label">TRANSACTION IDENTIFIER</span>
+            <span class="sr-id-number">{{ order.id }}</span>
           </div>
 
-          <div class="sr-receipt-item">
-            <span class="sr-receipt-label">PAYMENT PROTOCOL</span>
-            <strong>{{ order.paymentMethod | uppercase }}</strong>
-            <small class="sr-receipt-tag-sm">VERIFIED</small>
-          </div>
+          <!-- Details Grid -->
+          <div class="sr-receipt__grid">
+            <div class="sr-receipt-item">
+              <span class="sr-receipt-label">RECIPIENT CADRE</span>
+              <strong>{{ order.customerName }}</strong>
+              <small>{{ order.phone }}</small>
+            </div>
 
-          <div class="sr-receipt-item sr-col-span">
-            <span class="sr-receipt-label">DISPATCH COORDINATES</span>
-            <strong>{{ order.deliveryAddress }}</strong>
-          </div>
+            <div class="sr-receipt-item">
+              <span class="sr-receipt-label">PAYMENT PROTOCOL</span>
+              <strong>{{ order.paymentMethod | uppercase }}</strong>
+              <small class="sr-receipt-tag-sm">PAYMENT {{ (order.paymentStatus || 'pending') | uppercase }} // NOT CHARGED ONLINE</small>
+            </div>
 
-          <div class="sr-receipt-item sr-col-span">
-            <span class="sr-receipt-label">ITEMS ALLOCATED ({{ order.items.length }})</span>
-            <div class="sr-receipt-items-list">
-              @for (item of order.items; track item.product.id) {
-                <div class="sr-receipt-item-row">
-                  <div class="sr-item-row-left">
-                    <img [src]="item.product.image" [alt]="item.product.name" class="sr-receipt-thumb" />
-                    <div>
-                      <strong class="sr-item-row-name">{{ item.product.name }}</strong>
-                      <span class="sr-item-row-sku">SKU: {{ item.product.sku }} // QTY: {{ item.quantity }}</span>
+            <div class="sr-receipt-item sr-col-span">
+              <span class="sr-receipt-label">DISPATCH COORDINATES</span>
+              <strong>{{ order.deliveryAddress }}</strong>
+            </div>
+
+            <div class="sr-receipt-item sr-col-span">
+              <span class="sr-receipt-label">ITEMS ALLOCATED ({{ order.items.length }})</span>
+              <div class="sr-receipt-items-list">
+                @for (item of order.items; track $index) {
+                  <div class="sr-receipt-item-row">
+                    <div class="sr-item-row-left">
+                      <img [src]="item.image || item.product.image" [alt]="item.productName || item.product.name" class="sr-receipt-thumb" />
+                      <div>
+                        <strong class="sr-item-row-name">{{ item.productName || item.product.name }}</strong>
+                        <span class="sr-item-row-sku">SKU: {{ item.sku || item.product.sku }} // QTY: {{ item.quantity }} × {{ (item.unitPrice ?? item.product.price) | currency:'INR':'symbol':'1.0-0' }}</span>
+                      </div>
                     </div>
+                    <strong class="sr-item-row-price">{{ (item.lineTotal ?? ((item.unitPrice ?? item.product.price) * item.quantity)) | currency:'INR':'symbol':'1.0-0' }}</strong>
                   </div>
-                  <strong class="sr-item-row-price">{{ item.product.price * item.quantity | currency:'INR':'symbol':'1.0-0' }}</strong>
-                </div>
-              }
+                }
+              </div>
             </div>
-          </div>
 
-          <div class="sr-receipt-item sr-col-span sr-receipt-total-block">
-            <div class="sr-receipt-total-row">
-              <span>FINAL SETTLED TOTAL:</span>
-              <strong class="sr-receipt-total-val">{{ order.total | currency:'INR':'symbol':'1.0-0' }}</strong>
+            <div class="sr-receipt-item sr-col-span sr-receipt-total-block">
+              <div class="sr-receipt-total-row">
+                <span>ITEMS SUBTOTAL:</span>
+                <strong>{{ (order.subtotal ?? order.total) | currency:'INR':'symbol':'1.0-0' }}</strong>
+              </div>
+              <div class="sr-receipt-total-row">
+                <span>SHIPPING CHARGE:</span>
+                <strong>{{ (order.shippingCharge ?? 0) === 0 ? 'COMPLIMENTARY' : (order.shippingCharge | currency:'INR':'symbol':'1.0-0') }}</strong>
+              </div>
+              <div class="sr-receipt-total-row">
+                <span>ORDER TOTAL:</span>
+                <strong class="sr-receipt-total-val">{{ order.total | currency:'INR':'symbol':'1.0-0' }}</strong>
+              </div>
+              <small>SERVER-CALCULATED TOTAL RECORDED AT ORDER TIME</small>
             </div>
-            <small>ALL DUTIES, GST 18%, AND COURIER FEES ABSORBED</small>
           </div>
-        </div>
-      } @else {
-        <div class="sr-receipt__id-block">
-          <span class="sr-id-label">TRANSACTION STATUS</span>
-          <span class="sr-id-number">DISPATCH CONFIRMATION COMPLETE</span>
-        </div>
+        } @else if (state.loading) {
+          <div class="sr-receipt__id-block">
+            <span class="sr-id-label">ORDER CONFIRMATION</span>
+            <span class="sr-id-number">LOADING PERSISTED ORDER RECORD...</span>
+          </div>
+        } @else {
+          <div class="sr-receipt__id-block">
+            <span class="sr-id-label">ORDER CONFIRMATION UNAVAILABLE</span>
+            <span class="sr-id-number">{{ state.error }}</span>
+          </div>
+        }
       }
 
       <!-- Actions -->

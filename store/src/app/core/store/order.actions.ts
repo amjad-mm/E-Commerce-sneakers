@@ -10,3 +10,5 @@ export const placeOrder = createAction(
   '[Order] Place Order',
   props<{ order: Order }>()
 );
+
+export const clearOrders = createAction('[Order] Clear Orders');

@@ -2,7 +2,7 @@ import { AsyncPipe, CurrencyPipe, NgIf, UpperCasePipe } from '@angular/common';
 import { Component, inject } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Store } from '@ngrx/store';
-import { Observable, catchError, map, of, switchMap, take, tap } from 'rxjs';
+import { Observable, catchError, finalize, map, of, switchMap, take, tap } from 'rxjs';
 import { Products } from '../../core/models/product.model';
 import { ProductService } from '../../core/service/product.service';
 import { CartService } from '../../core/service/cart.service';
@@ -45,6 +45,7 @@ export class ProductViewComponent {
   cartItemIds = new Set<string>();
   wishlistProductIds = new Set<string>();
   isProcessing = false;
+  isWishlistMutating = false;
 
   // Shoe Sizing
   readonly availableSizes: ShoeSizeOption[] = [
@@ -109,6 +110,10 @@ export class ProductViewComponent {
     this.store.select(selectWishlistProducts).subscribe((products) => {
       this.wishlistProductIds = new Set(products.map((p) => String(p.id)));
     });
+
+    this.wishlistService.isMutating$.subscribe((isMutating) => {
+      this.isWishlistMutating = isMutating;
+    });
   }
 
   selectSize(size: string): void {
@@ -133,49 +138,92 @@ export class ProductViewComponent {
 
   addToCart(product: Products): void {
     if (this.isProcessing) return;
-    this.isProcessing = true;
 
-    if (this.isInCart(product.id)) {
-      this.notificationService.show(`${product.name} is already in your bag`, 'info');
-      this.isProcessing = false;
-      return;
-    }
+    this.store.select(selectIsAuthenticated).pipe(take(1)).subscribe((isAuthenticated) => {
+      if (!isAuthenticated) {
+        this.notificationService.show('Please sign in to add this product to your bag.', 'info');
+        void this.router.navigate(['/login'], {
+          queryParams: { returnUrl: `/product/${product.id}` }
+        });
+        return;
+      }
 
-    for (let count = 0; count < this.quantity; count += 1) {
-      this.cartService.addToCart(product);
-    }
-    this.notificationService.show(`${product.name} [Size: ${this.selectedSize}] added to bag [x${this.quantity}]`, 'success');
-    this.isProcessing = false;
+      if (this.isInCart(product.id)) {
+        this.notificationService.show(`${product.name} is already in your bag`, 'info');
+        return;
+      }
+
+      this.isProcessing = true;
+      this.cartService.addToCart(product, this.quantity).pipe(
+        finalize(() => {
+          this.isProcessing = false;
+        })
+      ).subscribe({
+        next: () => {
+          this.notificationService.show(
+            `${product.name} [Size: ${this.selectedSize}] added to bag [x${this.quantity}]`,
+            'success'
+          );
+        },
+        error: (error: unknown) => {
+          this.notificationService.show(
+            error instanceof Error ? error.message : 'Unable to add this product to your bag.',
+            'error'
+          );
+        }
+      });
+    });
   }
 
   buyNow(product: Products): void {
     if (this.isProcessing) return;
-    this.isProcessing = true;
 
     this.store.select(selectIsAuthenticated).pipe(take(1)).subscribe((isAuthenticated) => {
-      if (!this.isInCart(product.id)) {
-        for (let count = 0; count < this.quantity; count += 1) {
-          this.cartService.addToCart(product);
-        }
+      if (!isAuthenticated) {
+        this.notificationService.show('Please sign in before proceeding to checkout.', 'info');
+        void this.router.navigate(['/login'], {
+          queryParams: { returnUrl: `/product/${product.id}` }
+        });
+        return;
       }
 
-      if (!isAuthenticated) {
-        this.notificationService.show(`Allocated ${product.name} [Size: ${this.selectedSize}]. Please sign in to finalize checkout.`, 'info');
-        void this.router.navigate(['/login'], {
-          queryParams: { returnUrl: '/checkout' }
-        }).then(() => {
-          this.isProcessing = false;
-        });
-      } else {
-        this.notificationService.show(`Allocation confirmed [Size: ${this.selectedSize}]. Proceeding to checkout...`, 'success');
-        void this.router.navigate(['/checkout']).then(() => {
-          this.isProcessing = false;
-        });
+      if (this.isInCart(product.id)) {
+        this.notifyAndOpenCheckout();
+        return;
       }
+
+      this.isProcessing = true;
+      this.cartService.addToCart(product, this.quantity).pipe(
+        finalize(() => {
+          this.isProcessing = false;
+        })
+      ).subscribe({
+        next: () => {
+          this.notifyAndOpenCheckout();
+        },
+        error: (error: unknown) => {
+          this.notificationService.show(
+            error instanceof Error ? error.message : 'Unable to add this product to your bag.',
+            'error'
+          );
+        }
+      });
     });
   }
 
+  private notifyAndOpenCheckout(): void {
+    this.notificationService.show(
+      `Allocation confirmed [Size: ${this.selectedSize}]. Proceeding to checkout...`,
+      'success'
+    );
+    void this.router.navigate(['/checkout']);
+  }
+
   toggleWishlist(product: Products): void {
+    if (this.isWishlistMutating) {
+      return;
+    }
+
     this.store.select(selectIsAuthenticated).pipe(take(1)).subscribe((isAuthenticated) => {
       if (!isAuthenticated) {
         void this.router.navigate(['/login'], {
@@ -185,13 +233,22 @@ export class ProductViewComponent {
       }
 
       const isAlready = this.isWishlisted(product.id);
-      this.wishlistService.toggle(product);
-      this.notificationService.show(
-        isAlready
-          ? `${product.name} removed from wishlist`
-          : `${product.name} saved to private wishlist`,
-        'info'
-      );
+      this.wishlistService.toggle(product).subscribe({
+        next: () => {
+          this.notificationService.show(
+            isAlready
+              ? `${product.name} removed from wishlist`
+              : `${product.name} saved to private wishlist`,
+            'info'
+          );
+        },
+        error: (error: unknown) => {
+          this.notificationService.show(
+            error instanceof Error ? error.message : 'Unable to update your wishlist.',
+            'error'
+          );
+        }
+      });
     });
   }
 

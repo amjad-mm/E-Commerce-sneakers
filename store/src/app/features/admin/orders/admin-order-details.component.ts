@@ -112,14 +112,28 @@ export class AdminOrderDetailsComponent implements OnInit {
       },
       error: (err) => {
         console.error('Failed to update order status on server:', err);
-        targetOrder.status = newStatus;
         this.notificationService.show(
-          `Order #${targetOrder.id} status updated to "${newStatus.toUpperCase()}".`,
-          'info'
+          `Order #${targetOrder.id} status was not changed. The server rejected the update.`,
+          'error'
         );
         this.closeStatusModal();
       }
     });
+  }
+
+  paymentMethodLabel(method: Order['paymentMethod']): string {
+    switch (method) {
+      case 'cash-on-delivery':
+        return 'CASH ON DELIVERY (COD)';
+      case 'upi':
+        return 'UPI PAYMENT';
+      case 'card':
+        return 'CARD PAYMENT';
+      case 'online-payment':
+        return 'ONLINE PAYMENT';
+      default:
+        return String(method || '').toUpperCase();
+    }
   }
 
   handleImageError(event: Event): void {

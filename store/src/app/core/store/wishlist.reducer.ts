@@ -4,22 +4,56 @@ import * as WishlistActions from './wishlist.actions';
 
 export interface WishlistState {
   products: Products[];
+  isLoading: boolean;
+  pendingMutations: number;
+  initialized: boolean;
+  error: string | null;
 }
 
 export const initialWishlistState: WishlistState = {
-  products: []
+  products: [],
+  isLoading: false,
+  pendingMutations: 0,
+  initialized: false,
+  error: null
 };
 
 export const wishlistReducer = createReducer(
   initialWishlistState,
-  on(WishlistActions.hydrateWishlist, (_state, { products }) => ({ products })),
-  on(WishlistActions.toggleWishlist, (state, { product }) => ({
-    products: state.products.some((item) => String(item.id) === String(product.id))
-      ? state.products.filter((item) => String(item.id) !== String(product.id))
-      : [...state.products, product]
+  on(WishlistActions.resetWishlist, () => ({ ...initialWishlistState })),
+  on(WishlistActions.loadWishlist, (state) => ({
+    ...state,
+    isLoading: true,
+    error: null
   })),
-  on(WishlistActions.removeFromWishlist, (state, { productId }) => ({
-    products: state.products.filter((product) => String(product.id) !== String(productId))
+  on(WishlistActions.loadWishlistSuccess, (state, { products }) => ({
+    ...state,
+    products,
+    isLoading: false,
+    initialized: true,
+    error: null
   })),
-  on(WishlistActions.clearWishlist, () => initialWishlistState)
+  on(WishlistActions.loadWishlistFailure, (state, { error }) => ({
+    ...state,
+    isLoading: false,
+    error
+  })),
+  on(WishlistActions.wishlistMutationStarted, (state) => ({
+    ...state,
+    isLoading: false,
+    pendingMutations: state.pendingMutations + 1,
+    error: null
+  })),
+  on(WishlistActions.wishlistMutationSuccess, (state, { products }) => ({
+    ...state,
+    products,
+    pendingMutations: Math.max(0, state.pendingMutations - 1),
+    initialized: true,
+    error: null
+  })),
+  on(WishlistActions.wishlistMutationFailure, (state, { error }) => ({
+    ...state,
+    pendingMutations: Math.max(0, state.pendingMutations - 1),
+    error
+  }))
 );

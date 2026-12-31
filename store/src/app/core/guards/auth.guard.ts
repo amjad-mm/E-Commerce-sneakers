@@ -1,23 +1,25 @@
 import { inject } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { CanActivateFn, Router } from '@angular/router';
 import { Store } from '@ngrx/store';
-import { catchError, map, of, switchMap, take } from 'rxjs';
+import { catchError, map, of } from 'rxjs';
 import { AuthState } from '../store/auth.reducer';
-import { selectCurrentUser } from '../store/auth.selectors';
-import { logout } from '../store/auth.actions';
+import { hydrateAuth, logout } from '../store/auth.actions';
 import { AuthService } from '../service/auth.service';
 import { CartService } from '../service/cart.service';
 import { WishlistService } from '../service/wishlist.service';
 import { NotificationService } from '../service/notification.service';
-import { user } from '../models/user.models';
 
-function getStoredUser(): user | null {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('currentUser') : null;
-    return raw ? (JSON.parse(raw) as user) : null;
-  } catch {
-    return null;
-  }
+function clearClientSession(
+  store: Store<{ auth: AuthState }>,
+  authService: AuthService,
+  cartService: CartService,
+  wishlistService: WishlistService
+): void {
+  authService.clearSession();
+  store.dispatch(logout());
+  cartService.clearCurrentUser();
+  wishlistService.clearCurrentUser();
 }
 
 export const authGuard: CanActivateFn = (_route, state) => {
@@ -28,57 +30,49 @@ export const authGuard: CanActivateFn = (_route, state) => {
   const wishlistService = inject(WishlistService);
   const notificationService = inject(NotificationService);
 
-  return store.select(selectCurrentUser).pipe(
-    take(1),
-    switchMap((storeUser) => {
-      const activeUser = storeUser ?? getStoredUser();
+  if (!authService.hasAccessToken()) {
+    clearClientSession(store, authService, cartService, wishlistService);
+    return of(router.createUrlTree(['/login'], {
+      queryParams: { returnUrl: state.url }
+    }));
+  }
 
-      if (!activeUser) {
-        return of(
-          router.createUrlTree(['/login'], {
-            queryParams: { returnUrl: state.url }
-          })
-        );
-      }
-
-      // 1. If flagged as blocked in memory or storage
-      if (activeUser.isBlocked) {
-        localStorage.removeItem('currentUser');
-        store.dispatch(logout());
-        cartService.clearCurrentUser();
-        wishlistService.clearCurrentUser();
+  return authService.getCurrentUser().pipe(
+    map((currentUser) => {
+      if (currentUser.isBlocked) {
+        clearClientSession(store, authService, cartService, wishlistService);
         notificationService.show(
           'Your account has been banned or blocked by administration. Access denied.',
           'error'
         );
-        return of(
-          router.createUrlTree(['/login'], {
-            queryParams: { banned: 'true', email: activeUser.email }
-          })
-        );
+        return router.createUrlTree(['/login'], {
+          queryParams: { banned: 'true', email: currentUser.email }
+        });
       }
 
-      // 2. Real-time verification with database
-      return authService.getUserByEmail(activeUser.email).pipe(
-        map((dbUser) => {
-          if (dbUser && dbUser.isBlocked) {
-            localStorage.removeItem('currentUser');
-            store.dispatch(logout());
-            cartService.clearCurrentUser();
-            wishlistService.clearCurrentUser();
-            notificationService.show(
-              'Your account has been banned or blocked by administration. Access denied.',
-              'error'
-            );
-            return router.createUrlTree(['/login'], {
-              queryParams: { banned: 'true', email: activeUser.email }
-            });
-          }
+      store.dispatch(hydrateAuth({ user: currentUser }));
+      cartService.setUser(currentUser.email);
+      wishlistService.setUser(currentUser.email);
+      return true;
+    }),
+    catchError((error: HttpErrorResponse) => {
+      const wasBlocked = error.status === 403 && error.error?.code === 'ACCOUNT_BLOCKED';
+      const email = error.error?.email || '';
+      clearClientSession(store, authService, cartService, wishlistService);
 
-          return true;
-        }),
-        catchError(() => of(true))
-      );
+      if (wasBlocked) {
+        notificationService.show(
+          'Your account has been banned or blocked by administration. Access denied.',
+          'error'
+        );
+        return of(router.createUrlTree(['/login'], {
+          queryParams: { banned: 'true', email }
+        }));
+      }
+
+      return of(router.createUrlTree(['/login'], {
+        queryParams: { returnUrl: state.url }
+      }));
     })
   );
 };

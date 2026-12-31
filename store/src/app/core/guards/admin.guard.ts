@@ -1,56 +1,63 @@
 import { inject } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { CanActivateFn, Router } from '@angular/router';
-import { catchError, map, of, switchMap, take } from 'rxjs';
-import { AuthState } from '../store/auth.reducer';
-import { selectCurrentUser } from '../store/auth.selectors';
 import { Store } from '@ngrx/store';
+import { catchError, map, of } from 'rxjs';
+import { AuthState } from '../store/auth.reducer';
 import { AuthService } from '../service/auth.service';
-import { hydrateAuth } from '../store/auth.actions';
-import { user } from '../models/user.models';
-
-function getStoredUser(): user | null {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('currentUser') : null;
-    return raw ? (JSON.parse(raw) as user) : null;
-  } catch {
-    return null;
-  }
-}
+import { hydrateAuth, logout } from '../store/auth.actions';
+import { CartService } from '../service/cart.service';
+import { WishlistService } from '../service/wishlist.service';
+import { NotificationService } from '../service/notification.service';
 
 export const adminGuard: CanActivateFn = (_route, state) => {
   const store = inject(Store<{ auth: AuthState }>);
   const router = inject(Router);
   const authService = inject(AuthService);
+  const cartService = inject(CartService);
+  const wishlistService = inject(WishlistService);
+  const notificationService = inject(NotificationService);
 
-  return store.select(selectCurrentUser).pipe(
-    take(1),
-    switchMap((storeUser) => {
-      const currentUser = storeUser ?? getStoredUser();
+  if (!authService.hasAccessToken()) {
+    authService.clearSession();
+    store.dispatch(logout());
+    return of(router.createUrlTree(['/login'], {
+      queryParams: { returnUrl: state.url }
+    }));
+  }
 
-      // 1. Not logged in at all -> redirect to login with returnUrl
-      if (!currentUser) {
+  return authService.getCurrentUser().pipe(
+    map((currentUser) => {
+      store.dispatch(hydrateAuth({ user: currentUser }));
+
+      if (currentUser.role === 'admin') {
+        return true;
+      }
+
+      return router.createUrlTree(['/']);
+    }),
+    catchError((error: HttpErrorResponse) => {
+      const wasBlocked = error.status === 403 && error.error?.code === 'ACCOUNT_BLOCKED';
+      const email = error.error?.email || '';
+
+      authService.clearSession();
+      store.dispatch(logout());
+      cartService.clearCurrentUser();
+      wishlistService.clearCurrentUser();
+
+      if (wasBlocked) {
+        notificationService.show(
+          'Your account has been banned or blocked by administration. Access denied.',
+          'error'
+        );
         return of(router.createUrlTree(['/login'], {
-          queryParams: { returnUrl: state.url }
+          queryParams: { banned: 'true', email }
         }));
       }
 
-      // 2. Already has admin role in memory/storage -> allow access
-      if (currentUser.role === 'admin') {
-        return of(true);
-      }
-
-      // 3. Fallback: check database directly in case db.json was edited on disk while localStorage remained stale
-      return authService.getUserByEmail(currentUser.email).pipe(
-        map((dbUser) => {
-          if (dbUser && dbUser.role === 'admin') {
-            localStorage.setItem('currentUser', JSON.stringify(dbUser));
-            store.dispatch(hydrateAuth({ user: dbUser }));
-            return true;
-          }
-          return router.createUrlTree(['/']);
-        }),
-        catchError(() => of(router.createUrlTree(['/'])))
-      );
+      return of(router.createUrlTree(['/login'], {
+        queryParams: { returnUrl: state.url }
+      }));
     })
   );
 };

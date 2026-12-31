@@ -6,6 +6,8 @@
       type="button"
       class="sr-wishlist-button"
       [class.sr-wishlist-button--active]="isWishlisted(product.id)"
+      [disabled]="isWishlistMutating"
+      [attr.aria-busy]="isWishlistMutating"
       (click)="toggleWishlist()"
       [attr.aria-label]="isWishlisted(product.id) ? 'Remove from wishlist' : 'Add to wishlist'">
       ♥
@@ -23,6 +25,8 @@
 
   <span class="sr-price">{{ product.price | currency:'INR':'symbol':'1.0-0' }}</span>
 
-  <button class="sr-quick-add" (click)="addtocart()">QUICK ADD</button>
+  <button class="sr-quick-add" [disabled]="isAddingToCart" (click)="addtocart()">
+    {{ isAddingToCart ? 'ADDING...' : 'QUICK ADD' }}
+  </button>
 
 </article>

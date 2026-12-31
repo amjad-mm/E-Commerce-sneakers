@@ -1,64 +1,319 @@
 <section class="sr-drops" id="drops">
   <div class="sr-drops-inner">
 
-    <!-- Section header -->
-    <div class="sr-drops-header">
-      <div class="sr-drops-title-row">
-        <h2 class="sr-drops-title">NEW DROPS</h2>
-        <span class="sr-tag-available">[AVAILABLE NOW: {{ products.length }} SNEAKERS]</span>
+    @if (result$ | async; as result) {
+      <!-- Section header -->
+      <div class="sr-drops-header">
+        <div class="sr-drops-title-row">
+          <h2 class="sr-drops-title">NEW DROPS</h2>
+          <span class="sr-tag-available" aria-live="polite">
+            @if (result.status === 'loading') {
+              [SYNCING CATALOGUE...]
+            } @else if (result.status === 'error') {
+              [CATALOGUE OFFLINE]
+            } @else {
+              [AVAILABLE NOW: {{ result.totalCount }} SNEAKERS]
+            }
+          </span>
 
-        @if ((currentUser$ | async)?.role === 'admin') {
-          <a routerLink="/admin/products/add" class="sr-admin-add-btn">
-            <span>+ ADD SNEAKER [ADMIN]</span>
-          </a>
-        }
-      </div>
-
-      <div class="sr-sort-row">
-        <span class="sr-sort-label">SORT:</span>
-
-        <button
-          type="button"
-          class="sr-sort-btn"
-          [class.sr-sort-btn--active]="activeSort === 'latest'"
-          (click)="setSort('latest')"
-        >
-          LATEST DEPLOYMENT
-        </button>
-
-        <button
-          type="button"
-          class="sr-sort-btn"
-          [class.sr-sort-btn--active]="activeSort === 'price-asc'"
-          (click)="setSort('price-asc')"
-        >
-          PRICE: LOW TO HIGH
-        </button>
-
-        <button
-          type="button"
-          class="sr-sort-btn"
-          [class.sr-sort-btn--active]="activeSort === 'price-desc'"
-          (click)="setSort('price-desc')"
-        >
-          PRICE: HIGH TO LOW
-        </button>
-      </div>
-    </div>
-
-    <!-- Product grid -->
-    <div class="sr-grid">
-      @for (product of displayedProducts; track product.id) {
-        <app-product-details
-          [product]="product"
-          (click)="openProduct(product.id, $event)">
-        </app-product-details>
-      } @empty {
-        <div class="sr-empty-catalog">
-          <p>NO PRODUCTS CURRENTLY AVAILABLE IN THIS CATALOGUE.</p>
+          @if ((currentUser$ | async)?.role === 'admin') {
+            <a routerLink="/admin/products/add" class="sr-admin-add-btn">
+              <span>+ ADD SNEAKER [ADMIN]</span>
+            </a>
+          }
         </div>
+
+        <!-- Discovery filters -->
+        <form
+          class="sr-discovery-controls"
+          [formGroup]="filterForm"
+          (ngSubmit)="applyFormFilters()"
+          novalidate
+        >
+          <div class="sr-filter-row">
+            <label class="sr-sort-label" for="product-search">SEARCH:</label>
+            <div class="sr-search-box">
+              <input
+                id="product-search"
+                type="search"
+                class="sr-search-input"
+                formControlName="search"
+                placeholder="NAME / BRAND / SKU"
+                autocomplete="off"
+                maxlength="80"
+                aria-label="Search products by name, brand or SKU"
+              />
+              @if (filterForm.controls.search.value) {
+                <button
+                  type="button"
+                  class="sr-search-clear"
+                  (click)="clearSearch()"
+                  aria-label="Clear product search"
+                >
+                  ×
+                </button>
+              }
+            </div>
+          </div>
+
+          <div class="sr-category-row">
+            <span class="sr-sort-label">CATEGORY:</span>
+
+            <button
+              type="button"
+              class="sr-sort-btn"
+              [class.sr-sort-btn--active]="selectedCategoryId === null"
+              [attr.aria-pressed]="selectedCategoryId === null"
+              (click)="selectCategory(null)"
+            >
+              ALL
+            </button>
+
+            @for (category of categories; track category.id) {
+              <button
+                type="button"
+                class="sr-sort-btn"
+                [class.sr-sort-btn--active]="selectedCategoryId === category.id"
+                [attr.aria-pressed]="selectedCategoryId === category.id"
+                (click)="selectCategory(category.id)"
+              >
+                {{ category.name | uppercase }}
+              </button>
+            }
+
+            @if (isLoadingCategories) {
+              <span class="sr-filter-note">LOADING CATEGORIES...</span>
+            }
+            @if (categoryError) {
+              <span class="sr-filter-note sr-filter-note--error">
+                {{ categoryError }}
+                <button type="button" class="sr-filter-retry" (click)="loadCategories()">
+                  RETRY
+                </button>
+              </span>
+            }
+          </div>
+
+          <div class="sr-filter-grid">
+            <div class="sr-filter-field">
+              <label class="sr-filter-label" for="product-brand">BRAND</label>
+              <select
+                id="product-brand"
+                class="sr-filter-control"
+                formControlName="brand"
+                [attr.aria-busy]="isLoadingBrands"
+              >
+                <option value="">ALL BRANDS</option>
+                @for (brand of brands; track brand) {
+                  <option [value]="brand">{{ brand | uppercase }}</option>
+                }
+              </select>
+              @if (isLoadingBrands) {
+                <span class="sr-filter-help">LOADING BRANDS...</span>
+              } @else if (brandsError) {
+                <span class="sr-filter-help sr-filter-note--error">
+                  {{ brandsError }}
+                  <button type="button" class="sr-filter-retry" (click)="loadBrands()">
+                    RETRY
+                  </button>
+                </span>
+              }
+            </div>
+
+            <div class="sr-filter-field">
+              <label class="sr-filter-label" for="product-min-price">MIN PRICE</label>
+              <div class="sr-price-control">
+                <span class="sr-price-prefix" aria-hidden="true">₹</span>
+                <input
+                  id="product-min-price"
+                  type="number"
+                  class="sr-filter-control"
+                  formControlName="minPrice"
+                  min="0"
+                  step="1"
+                  inputmode="decimal"
+                  placeholder="0"
+                  [attr.aria-invalid]="priceError ? true : null"
+                  [attr.aria-describedby]="priceError ? 'price-filter-error' : null"
+                />
+              </div>
+            </div>
+
+            <div class="sr-filter-field">
+              <label class="sr-filter-label" for="product-max-price">MAX PRICE</label>
+              <div class="sr-price-control">
+                <span class="sr-price-prefix" aria-hidden="true">₹</span>
+                <input
+                  id="product-max-price"
+                  type="number"
+                  class="sr-filter-control"
+                  formControlName="maxPrice"
+                  min="0"
+                  step="1"
+                  inputmode="decimal"
+                  placeholder="ANY"
+                  [attr.aria-invalid]="priceError ? true : null"
+                  [attr.aria-describedby]="priceError ? 'price-filter-error' : null"
+                />
+              </div>
+            </div>
+
+            <div class="sr-filter-actions">
+              <button type="submit" class="sr-apply-btn">APPLY</button>
+              <button type="button" class="sr-reset-btn" (click)="resetFilters()">
+                RESET
+              </button>
+            </div>
+          </div>
+
+          @if (priceError) {
+            <p id="price-filter-error" class="sr-filter-error" role="alert">
+              {{ priceError }}
+            </p>
+          }
+        </form>
+
+        <div class="sr-sort-row">
+          <span class="sr-sort-label">SORT:</span>
+
+          <button
+            type="button"
+            class="sr-sort-btn"
+            [class.sr-sort-btn--active]="activeSort === 'latest'"
+            [attr.aria-pressed]="activeSort === 'latest'"
+            (click)="setSort('latest')"
+          >
+            LATEST DEPLOYMENT
+          </button>
+
+          <button
+            type="button"
+            class="sr-sort-btn"
+            [class.sr-sort-btn--active]="activeSort === 'price-asc'"
+            [attr.aria-pressed]="activeSort === 'price-asc'"
+            (click)="setSort('price-asc')"
+          >
+            PRICE: LOW TO HIGH
+          </button>
+
+          <button
+            type="button"
+            class="sr-sort-btn"
+            [class.sr-sort-btn--active]="activeSort === 'price-desc'"
+            [attr.aria-pressed]="activeSort === 'price-desc'"
+            (click)="setSort('price-desc')"
+          >
+            PRICE: HIGH TO LOW
+          </button>
+        </div>
+      </div>
+
+      @switch (result.status) {
+        @case ('loading') {
+          <div class="sr-loading-catalog" role="status" aria-live="polite">
+            <span class="sr-loading-label">RETRIEVING ARCHIVE ALLOCATIONS...</span>
+            <div class="sr-skeleton-grid" aria-hidden="true">
+              @for (slot of skeletonSlots; track slot) {
+                <div class="sr-skeleton-card">
+                  <div class="sr-skeleton-image"></div>
+                  <div class="sr-skeleton-line sr-skeleton-line--short"></div>
+                  <div class="sr-skeleton-line sr-skeleton-line--wide"></div>
+                  <div class="sr-skeleton-line sr-skeleton-line--medium"></div>
+                  <div class="sr-skeleton-button"></div>
+                </div>
+              }
+            </div>
+          </div>
+        }
+
+        @case ('error') {
+          <div class="sr-empty-catalog sr-empty-catalog--error" role="alert">
+            <span class="sr-empty-code">[CATALOGUE_SYNC // FAILED]</span>
+            <p>{{ result.errorMessage }}</p>
+            <button type="button" class="sr-empty-action" (click)="retry()">
+              RETRY SYNC
+            </button>
+          </div>
+        }
+
+        @case ('success') {
+          @if (result.products.length === 0) {
+            <div class="sr-empty-catalog" role="status">
+              <span class="sr-empty-code">
+                {{ hasActiveFilters(result.query) ? '[FILTER_RESULT // 00 MATCHES]' : '[ARCHIVE_STATUS // 00 ALLOCATIONS]' }}
+              </span>
+              @if (hasActiveFilters(result.query)) {
+                <p>NO PRODUCTS MATCH THIS ALLOCATION FILTER.</p>
+                <span class="sr-empty-copy">
+                  ADJUST YOUR SEARCH, CATEGORY, BRAND OR PRICE RANGE TO CONTINUE.
+                </span>
+                <button type="button" class="sr-empty-action" (click)="resetFilters()">
+                  RESET FILTERS
+                </button>
+              } @else {
+                <p>NO PRODUCTS CURRENTLY AVAILABLE IN THIS CATALOGUE.</p>
+                <span class="sr-empty-copy">NEW RELEASES WILL APPEAR HERE WHEN THEY ARE DEPLOYED.</span>
+              }
+            </div>
+          } @else {
+            <!-- Product grid -->
+            <div class="sr-grid">
+              @for (product of result.products; track product.id) {
+                <app-product-details
+                  [product]="product"
+                  (click)="openProduct(product.id, $event)"
+                ></app-product-details>
+              }
+            </div>
+
+            @if (result.totalPages > 1) {
+              <nav class="sr-pagination" aria-label="Product catalogue pagination">
+                <span class="sr-pagination-summary">
+                  SHOWING {{ getRangeStart(result) }}–{{ getRangeEnd(result) }} OF {{ result.totalCount }}
+                </span>
+
+                <div class="sr-pagination-pages">
+                  <button
+                    type="button"
+                    class="sr-page-btn sr-page-btn--arrow"
+                    [disabled]="result.page <= 1"
+                    (click)="goToPage(result.page - 1, result.totalPages)"
+                  >
+                    ← PREV
+                  </button>
+
+                  @for (page of getPageNumbers(result.page, result.totalPages); track page) {
+                    <button
+                      type="button"
+                      class="sr-page-btn"
+                      [class.sr-page-btn--active]="page === result.page"
+                      [attr.aria-current]="page === result.page ? 'page' : null"
+                      [attr.aria-label]="'Page ' + page"
+                      (click)="goToPage(page, result.totalPages)"
+                    >
+                      {{ page }}
+                    </button>
+                  }
+
+                  <button
+                    type="button"
+                    class="sr-page-btn sr-page-btn--arrow"
+                    [disabled]="result.page >= result.totalPages"
+                    (click)="goToPage(result.page + 1, result.totalPages)"
+                  >
+                    NEXT →
+                  </button>
+                </div>
+
+                <span class="sr-pagination-meta">
+                  PAGE {{ result.page }} / {{ result.totalPages }}
+                </span>
+              </nav>
+            }
+          }
+        }
       }
-    </div>
+    }
 
   </div>
 </section>

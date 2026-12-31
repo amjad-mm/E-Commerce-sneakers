@@ -142,11 +142,9 @@ export class AdminOrdersComponent implements OnInit {
       },
       error: (err) => {
         console.error('Failed to update order status on server:', err);
-        // Fallback update locally
-        order.status = newStatus;
         this.notificationService.show(
-          `Order #${order.id} status updated to "${newStatus.toUpperCase()}".`,
-          'info'
+          `Order #${order.id} status was not changed. The server rejected the update.`,
+          'error'
         );
         this.closeStatusModal();
       }
@@ -180,14 +178,28 @@ export class AdminOrdersComponent implements OnInit {
       },
       error: (err) => {
         console.error('Failed to cancel order on server:', err);
-        order.status = 'cancelled';
         this.notificationService.show(
-          `Order #${order.id} marked as cancelled.`,
-          'info'
+          `Order #${order.id} was not cancelled. The server rejected the update.`,
+          'error'
         );
         this.closeCancelModal();
       }
     });
+  }
+
+  paymentMethodLabel(method: Order['paymentMethod']): string {
+    switch (method) {
+      case 'cash-on-delivery':
+        return 'COD';
+      case 'upi':
+        return 'UPI';
+      case 'card':
+        return 'CARD';
+      case 'online-payment':
+        return 'ONLINE';
+      default:
+        return String(method || '').toUpperCase();
+    }
   }
 
   clearFilters(): void {

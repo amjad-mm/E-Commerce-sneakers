@@ -9,8 +9,19 @@ export interface AuthState {
 
 function getStoredUser(): user | null {
   try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('currentUser') : null;
-    return raw ? (JSON.parse(raw) as user) : null;
+    if (typeof localStorage === 'undefined') {
+      return null;
+    }
+
+    const raw = localStorage.getItem('currentUser');
+    const accessToken = localStorage.getItem('accessToken');
+    if (!raw || !accessToken) {
+      return null;
+    }
+
+    const parsed = JSON.parse(raw) as user & { password?: unknown };
+    const { password: _password, ...safeUser } = parsed;
+    return safeUser;
   } catch {
     return null;
   }

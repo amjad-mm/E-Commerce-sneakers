@@ -146,7 +146,7 @@
                 <span class="sr-panel__num">[01]</span>
                 <span class="sr-panel__title">AUTHENTICATED CREDENTIALS</span>
               </div>
-              @if (!isEditingProfile) {
+              @if (!isEditingProfile && profile && !isLoadingProfile && !profileError) {
                 <button type="button" class="sr-action-link sr-action-link--edit" (click)="startEditProfile()">
                   [ EDIT CREDENTIALS ]
                 </button>
@@ -154,25 +154,46 @@
             </div>
 
             <div class="sr-panel__body">
-              @if (currentUser$ | async; as currentUser) {
+              @if (isLoadingProfile) {
+                <div class="sr-loading-placeholder" role="status">
+                  <span class="sr-spinner-dot"></span>
+                  <span>LOADING PROFILE CREDENTIALS...</span>
+                </div>
+              } @else if (profileError) {
+                <div class="sr-profile-error" role="alert">
+                  <div>
+                    <span class="sr-info-label">PROFILE_SYNC_ERROR</span>
+                    <p>{{ profileError }}</p>
+                  </div>
+                  <button type="button" class="sr-btn sr-btn--lime sr-btn--sm" (click)="retryLoadProfile()">
+                    RETRY PROFILE SYNC
+                  </button>
+                </div>
+              } @else if (profile) {
                 @if (!isEditingProfile) {
                   <div class="sr-info-grid">
                     <div class="sr-info-item">
                       <span class="sr-info-label">IDENTIFIER // FULL NAME</span>
-                      <strong class="sr-info-value">{{ currentUser.name || 'NOT CONFIGURED' }}</strong>
+                      <strong class="sr-info-value">{{ profile.name || 'NOT CONFIGURED' }}</strong>
                       <span class="sr-info-sub">Primary registrant name</span>
                     </div>
 
                     <div class="sr-info-item">
                       <span class="sr-info-label">COMMUNICATION // EMAIL</span>
-                      <strong class="sr-info-value">{{ currentUser.email }}</strong>
-                      <span class="sr-info-sub">Login identity &amp; receipts</span>
+                      <strong class="sr-info-value">{{ profile.email }}</strong>
+                      <span class="sr-info-sub">Read-only login identity &amp; receipts</span>
                     </div>
 
                     <div class="sr-info-item">
                       <span class="sr-info-label">TELEMETRY // PHONE</span>
-                      <strong class="sr-info-value">{{ currentUser.phone || 'NO PHONE REGISTERED' }}</strong>
-                      <span class="sr-info-sub">Delivery dispatch contact</span>
+                      <strong class="sr-info-value">{{ profile.phoneNumber || 'NO PHONE REGISTERED' }}</strong>
+                      <span class="sr-info-sub">Contact number (not independently verified)</span>
+                    </div>
+
+                    <div class="sr-info-item">
+                      <span class="sr-info-label">ACCOUNT CREATED</span>
+                      <strong class="sr-info-value">{{ profile.createdAt | date:'dd MMM yyyy, HH:mm' }}</strong>
+                      <span class="sr-info-sub">Cadre registration timestamp</span>
                     </div>
 
                     <div class="sr-info-item">
@@ -182,12 +203,6 @@
                         <span class="sr-verified-check">✓ ACTIVE</span>
                       </div>
                       <span class="sr-info-sub">Full priority drop access</span>
-                    </div>
-
-                    <div class="sr-info-item">
-                      <span class="sr-info-label">SETTLEMENT CURRENCY</span>
-                      <strong class="sr-info-value">INR (₹) // INDIAN RUPEES</strong>
-                      <span class="sr-info-sub">Standard regional billing</span>
                     </div>
 
                     <div class="sr-info-item">
@@ -207,36 +222,38 @@
                   </div>
                 } @else {
                   <!-- Edit Profile Form -->
-                  <form [formGroup]="profileForm" (ngSubmit)="saveProfile(currentUser)" class="sr-form">
+                  <form [formGroup]="profileForm" (ngSubmit)="saveProfile()" class="sr-form" novalidate>
                     <div class="sr-form-banner">
                       <span>EDITING PROFILE CREDENTIALS</span>
-                      <span class="sr-form-banner__ref">[REF: {{ getMemberId(currentUser.email) }}]</span>
+                      <span class="sr-form-banner__ref">[REF: {{ getMemberId(profile.email) }}]</span>
                     </div>
+
+                    @if (profileSubmitError) {
+                      <div class="sr-form-alert" role="alert">{{ profileSubmitError }}</div>
+                    }
 
                     <div class="sr-form-row">
                       <label class="sr-field">
                         <span class="sr-field__label">FULL NAME *</span>
-                        <input formControlName="name" placeholder="ENTER FULL NAME" class="sr-input" />
+                        <input formControlName="name" placeholder="ENTER FULL NAME" class="sr-input" maxlength="120" />
                         @if (profileForm.controls.name.invalid && profileForm.controls.name.touched) {
-                          <small class="sr-field__error">Valid name is required (min 2 characters).</small>
+                          <small class="sr-field__error">Valid name is required (2 to 120 characters).</small>
                         }
                       </label>
                       <label class="sr-field">
                         <span class="sr-field__label">CONTACT PHONE</span>
-                        <input formControlName="phone" type="tel" placeholder="+91 98765 43210" class="sr-input" />
+                        <input formControlName="phone" type="tel" placeholder="+91 98765 43210" class="sr-input" maxlength="20" />
                         @if (profileForm.controls.phone.invalid && profileForm.controls.phone.touched) {
-                          <small class="sr-field__error">Enter a valid phone number format.</small>
+                          <small class="sr-field__error">Enter a valid phone number format (7 to 20 characters).</small>
                         }
                       </label>
                     </div>
 
                     <div class="sr-form-row">
                       <label class="sr-field sr-w-full">
-                        <span class="sr-field__label">EMAIL ADDRESS *</span>
-                        <input formControlName="email" type="email" placeholder="user@domain.com" class="sr-input" />
-                        @if (profileForm.controls.email.invalid && profileForm.controls.email.touched) {
-                          <small class="sr-field__error">Valid email address is required.</small>
-                        }
+                        <span class="sr-field__label">EMAIL ADDRESS // READ-ONLY</span>
+                        <input formControlName="email" type="email" class="sr-input" readonly aria-readonly="true" />
+                        <small class="sr-field__hint">Email is linked to your verified login identity and cannot be changed here.</small>
                       </label>
                     </div>
 
@@ -251,6 +268,64 @@
                   </form>
                 }
               }
+            </div>
+          </section>
+
+          <section class="sr-panel sr-password-panel">
+            <div class="sr-panel__top">
+              <div class="sr-panel__title-wrap">
+                <span class="sr-panel__num">[SEC]</span>
+                <span class="sr-panel__title">CHANGE PASSWORD</span>
+              </div>
+            </div>
+
+            <div class="sr-panel__body">
+              <form [formGroup]="passwordForm" (ngSubmit)="changePassword()" class="sr-form" novalidate>
+                <div class="sr-form-banner">
+                  <span>PASSWORD UPDATE // REQUIRES REAUTHENTICATION</span>
+                  <span class="sr-form-banner__ref">[SECURE]</span>
+                </div>
+
+                @if (passwordSubmitError) {
+                  <div class="sr-form-alert" role="alert">{{ passwordSubmitError }}</div>
+                }
+
+                <div class="sr-form-row sr-form-row--3">
+                  <label class="sr-field">
+                    <span class="sr-field__label">CURRENT PASSWORD *</span>
+                    <input formControlName="currentPassword" type="password" autocomplete="current-password" class="sr-input" />
+                    @if (passwordForm.controls.currentPassword.invalid && (passwordForm.controls.currentPassword.touched || passwordSubmitted)) {
+                      <small class="sr-field__error">Current password is required.</small>
+                    }
+                  </label>
+
+                  <label class="sr-field">
+                    <span class="sr-field__label">NEW PASSWORD *</span>
+                    <input formControlName="newPassword" type="password" autocomplete="new-password" class="sr-input" maxlength="128" />
+                    @if (passwordForm.controls.newPassword.invalid && (passwordForm.controls.newPassword.touched || passwordSubmitted)) {
+                      <small class="sr-field__error">{{ newPasswordError() }}</small>
+                    } @else {
+                      <small class="sr-field__hint">8+ chars with upper, lower, number &amp; special character.</small>
+                    }
+                  </label>
+
+                  <label class="sr-field">
+                    <span class="sr-field__label">CONFIRM NEW PASSWORD *</span>
+                    <input formControlName="confirmPassword" type="password" autocomplete="new-password" class="sr-input" maxlength="128" />
+                    @if (passwordForm.controls.confirmPassword.invalid && (passwordForm.controls.confirmPassword.touched || passwordSubmitted)) {
+                      <small class="sr-field__error">Please confirm your new password.</small>
+                    } @else if (isPasswordMismatch()) {
+                      <small class="sr-field__error">Passwords do not match.</small>
+                    }
+                  </label>
+                </div>
+
+                <div class="sr-btn-row">
+                  <button type="submit" class="sr-btn sr-btn--lime" [disabled]="passwordForm.invalid || isChangingPassword">
+                    {{ isChangingPassword ? 'UPDATING PASSWORD...' : 'CHANGE PASSWORD' }}
+                  </button>
+                </div>
+              </form>
             </div>
           </section>
         }
@@ -287,76 +362,93 @@
                   </div>
 
                   <form [formGroup]="addressForm" (ngSubmit)="saveAddress()" class="sr-form">
+                    @if (addressActionError) {
+                      <div class="sr-form-alert" role="alert">{{ addressActionError }}</div>
+                    }
+
                     <div class="sr-type-toggle">
                       <span class="sr-info-label">DESTINATION TYPE:</span>
                       <label class="sr-radio-label">
-                        <input type="radio" formControlName="type" value="home" />
-                        <span>⌂ RESIDENTIAL / HOME</span>
+                        <input type="radio" formControlName="addressType" value="Home" />
+                        <span>⌂ HOME</span>
                       </label>
                       <label class="sr-radio-label">
-                        <input type="radio" formControlName="type" value="office" />
-                        <span>🏢 WORKSPACE / OFFICE</span>
+                        <input type="radio" formControlName="addressType" value="Work" />
+                        <span>🏢 WORK</span>
+                      </label>
+                      <label class="sr-radio-label">
+                        <input type="radio" formControlName="addressType" value="Other" />
+                        <span>⌖ OTHER</span>
                       </label>
                     </div>
 
                     <div class="sr-form-row">
                       <label class="sr-field">
                         <span class="sr-field__label">RECIPIENT FULL NAME *</span>
-                        <input formControlName="fullName" placeholder="MARCUS VANCE" class="sr-input" />
+                        <input formControlName="fullName" placeholder="MARCUS VANCE" class="sr-input" maxlength="120" />
                         @if (addressForm.controls.fullName.invalid && addressForm.controls.fullName.touched) {
-                          <small class="sr-field__error">Full name is required.</small>
+                          <small class="sr-field__error">Full name is required (2 to 120 characters).</small>
                         }
                       </label>
                       <label class="sr-field">
                         <span class="sr-field__label">CONTACT PHONE *</span>
-                        <input formControlName="phone" type="tel" placeholder="+91 98765 43210" class="sr-input" />
-                        @if (addressForm.controls.phone.invalid && addressForm.controls.phone.touched) {
-                          <small class="sr-field__error">Valid contact phone required.</small>
+                        <input formControlName="phoneNumber" type="tel" placeholder="+91 98765 43210" class="sr-input" maxlength="20" />
+                        @if (addressForm.controls.phoneNumber.invalid && addressForm.controls.phoneNumber.touched) {
+                          <small class="sr-field__error">Valid contact phone required (7 to 20 characters).</small>
                         }
                       </label>
                     </div>
 
                     <label class="sr-field">
                       <span class="sr-field__label">ADDRESS LINE 1 (FLAT, BUILDING, STREET) *</span>
-                      <input formControlName="addressLine1" placeholder="402 RAW TOWER, SECTOR 4" class="sr-input" />
+                      <input formControlName="addressLine1" placeholder="402 RAW TOWER, SECTOR 4" class="sr-input" maxlength="200" />
                       @if (addressForm.controls.addressLine1.invalid && addressForm.controls.addressLine1.touched) {
-                        <small class="sr-field__error">Address line 1 is required.</small>
+                        <small class="sr-field__error">Address line 1 is required (5 to 200 characters).</small>
                       }
                     </label>
 
                     <label class="sr-field">
                       <span class="sr-field__label">ADDRESS LINE 2 (AREA / LOCALITY - OPTIONAL)</span>
-                      <input formControlName="addressLine2" placeholder="NEAR ARCHIVE WAREHOUSE" class="sr-input" />
+                      <input formControlName="addressLine2" placeholder="NEAR ARCHIVE WAREHOUSE" class="sr-input" maxlength="200" />
                     </label>
 
                     <div class="sr-form-row sr-form-row--3">
                       <label class="sr-field">
                         <span class="sr-field__label">CITY *</span>
-                        <input formControlName="city" placeholder="MUMBAI" class="sr-input" />
+                        <input formControlName="city" placeholder="MUMBAI" class="sr-input" maxlength="60" />
                         @if (addressForm.controls.city.invalid && addressForm.controls.city.touched) {
                           <small class="sr-field__error">City is required.</small>
                         }
                       </label>
                       <label class="sr-field">
                         <span class="sr-field__label">STATE *</span>
-                        <input formControlName="state" placeholder="MAHARASHTRA" class="sr-input" />
+                        <input formControlName="state" placeholder="MAHARASHTRA" class="sr-input" maxlength="60" />
                         @if (addressForm.controls.state.invalid && addressForm.controls.state.touched) {
                           <small class="sr-field__error">State is required.</small>
                         }
                       </label>
                       <label class="sr-field">
-                        <span class="sr-field__label">PINCODE *</span>
-                        <input formControlName="pincode" placeholder="400001" class="sr-input" />
-                        @if (addressForm.controls.pincode.invalid && addressForm.controls.pincode.touched) {
-                          <small class="sr-field__error">6-digit pincode required.</small>
+                        <span class="sr-field__label">POSTAL CODE *</span>
+                        <input formControlName="postalCode" inputmode="numeric" placeholder="400001" class="sr-input" maxlength="6" />
+                        @if (addressForm.controls.postalCode.invalid && addressForm.controls.postalCode.touched) {
+                          <small class="sr-field__error">Valid 6-digit postal code required.</small>
                         }
                       </label>
                     </div>
 
-                    <label class="sr-field">
-                      <span class="sr-field__label">LANDMARK (OPTIONAL)</span>
-                      <input formControlName="landmark" placeholder="BEHIND CENTRAL MONOLITH" class="sr-input" />
-                    </label>
+                    <div class="sr-form-row">
+                      <label class="sr-field">
+                        <span class="sr-field__label">COUNTRY *</span>
+                        <input formControlName="country" placeholder="INDIA" class="sr-input" maxlength="80" />
+                        @if (addressForm.controls.country.invalid && addressForm.controls.country.touched) {
+                          <small class="sr-field__error">Country is required.</small>
+                        }
+                      </label>
+                      <label class="sr-field">
+                        <span class="sr-field__label">LANDMARK (OPTIONAL)</span>
+                        <input formControlName="landmark" placeholder="BEHIND CENTRAL MONOLITH" class="sr-input" maxlength="200" />
+                      </label>
+                    </div>
 
                     <label class="sr-save-address-label">
                       <input type="checkbox" formControlName="isDefault" />
@@ -364,7 +456,7 @@
                     </label>
 
                     <div class="sr-btn-row">
-                      <button type="submit" class="sr-btn sr-btn--lime" [disabled]="addressForm.invalid || isSavingAddress">
+                      <button type="submit" class="sr-btn sr-btn--lime" [disabled]="addressForm.invalid || isSavingAddress || isAddressMutating">
                         {{ isSavingAddress ? 'RECORDING COORDINATES...' : 'SAVE DISPATCH ADDRESS' }}
                       </button>
                       <button type="button" class="sr-btn sr-btn--secondary" (click)="closeAddressForm()" [disabled]="isSavingAddress">
@@ -375,11 +467,25 @@
                 </div>
               }
 
+              @if (addressActionError && !showAddressForm) {
+                <div class="sr-form-alert" role="alert">{{ addressActionError }}</div>
+              }
+
               <!-- Address Cards Grid -->
               @if (isLoadingAddresses) {
                 <div class="sr-loading-placeholder">
                   <span class="sr-spinner-dot"></span>
                   <span>RETRIEVING ARCHIVAL ADDRESS COORDINATES...</span>
+                </div>
+              } @else if (addressError) {
+                <div class="sr-profile-error" role="alert">
+                  <div>
+                    <span class="sr-info-label">ADDRESS_SYNC_ERROR</span>
+                    <p>{{ addressError }}</p>
+                  </div>
+                  <button type="button" class="sr-btn sr-btn--lime sr-btn--sm" (click)="retryLoadAddresses()">
+                    RETRY ADDRESS SYNC
+                  </button>
                 </div>
               } @else if (addresses.length === 0 && !showAddressForm) {
                 <div class="sr-empty-address-box">
@@ -395,9 +501,11 @@
                   @for (addr of addresses; track addr.id) {
                     <article class="sr-address-card" [class.sr-address-card--default]="addr.isDefault">
                       <div class="sr-address-card__top">
-                        <span class="sr-type-badge">{{ addr.type === 'home' ? '⌂ RESIDENTIAL' : '🏢 WORKSPACE' }}</span>
+                        <span class="sr-type-badge">
+                          {{ addr.addressType === 'Home' ? '⌂ HOME' : addr.addressType === 'Work' ? '🏢 WORK' : '⌖ OTHER' }}
+                        </span>
                         @if (addr.isDefault) {
-                          <span class="sr-default-badge">★ PRIMARY DESTINATION</span>
+                          <span class="sr-default-badge">★ DEFAULT ADDRESS</span>
                         }
                       </div>
 
@@ -407,19 +515,19 @@
                         @if (addr.addressLine2) { , {{ addr.addressLine2 }} }
                       </p>
                       <p class="sr-address-locality">
-                        {{ addr.city }}, {{ addr.state }} — <b>{{ addr.pincode }}</b>
+                        {{ addr.city }}, {{ addr.state }} — <b>{{ addr.postalCode }}</b>, {{ addr.country }}
                       </p>
                       @if (addr.landmark) {
                         <p class="sr-address-landmark">Landmark: {{ addr.landmark }}</p>
                       }
-                      <small class="sr-address-phone">Contact: {{ addr.phone }}</small>
+                      <small class="sr-address-phone">Contact: {{ addr.phoneNumber }}</small>
 
                       <div class="sr-address-actions">
-                        <button type="button" class="sr-address-btn" (click)="editAddress(addr)">EDIT</button>
+                        <button type="button" class="sr-address-btn" [disabled]="isSavingAddress || isAddressMutating" (click)="editAddress(addr)">EDIT</button>
                         @if (!addr.isDefault) {
-                          <button type="button" class="sr-address-btn sr-address-btn--default-action" (click)="makeDefaultAddress(addr)">SET PRIMARY</button>
+                          <button type="button" class="sr-address-btn sr-address-btn--default-action" [disabled]="isSavingAddress || isAddressMutating" (click)="makeDefaultAddress(addr)">SET DEFAULT</button>
                         }
-                        <button type="button" class="sr-address-btn sr-address-btn--danger" (click)="confirmDeleteAddress(addr)">DELETE</button>
+                        <button type="button" class="sr-address-btn sr-address-btn--danger" [disabled]="isSavingAddress || isAddressMutating" (click)="confirmDeleteAddress(addr)">DELETE</button>
                       </div>
                     </article>
                   }

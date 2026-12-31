@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="SoleRaw.Api/SoleRaw.Api.csproj" />
+  <Project Path="SoleRaw.Api.Tests/SoleRaw.Api.Tests.csproj" />
+</Solution>
+ 

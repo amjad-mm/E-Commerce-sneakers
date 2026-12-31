@@ -9,7 +9,7 @@
           <span class="sr-eyebrow-muted">// ACTIVE MANIFEST</span>
         </div>
         <h1 class="sr-bag-title">
-          YOUR BAG <span class="sr-bag-count">[{{ getItemCount((items$ | async) ?? []) }} UNITS]</span>
+          YOUR BAG <span class="sr-bag-count">[{{ totalQuantity }} UNITS]</span>
         </h1>
       </div>
 
@@ -25,7 +25,23 @@
       </div>
     </div>
 
-    @if ((items$ | async)?.length; as count) {
+    @if (isLoading) {
+      <div class="sr-state-card" role="status">
+        <p class="sr-state-code">[SYNCING ACTIVE MANIFEST]</p>
+        <h2 class="sr-state-title">LOADING YOUR BAG</h2>
+        <p class="sr-state-desc">Retrieving your authenticated cart from the vault.</p>
+      </div>
+    } @else {
+      @if (error) {
+        <div class="sr-error-card" role="alert">
+          <p class="sr-state-code">[CART_SYNC_ERROR]</p>
+          <p class="sr-error-message">{{ error }}</p>
+          <button type="button" class="sr-retry-btn" (click)="retryLoad()">RETRY SYNC →</button>
+        </div>
+      }
+
+      @if (items$ | async; as cartItems) {
+    @if (cartItems.length; as count) {
       <!-- ===== Main grid ===== -->
       <div class="sr-bag-grid">
 
@@ -41,24 +57,24 @@
                     <circle cx="12" cy="12" r="9" />
                     <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4" />
                   </svg>
-                  @if (getSubtotal(items) >= freeShippingThreshold) {
+                  @if (subtotal >= freeShippingThreshold) {
                     QUALIFIED FOR COMPLIMENTARY EXPRESS COURIER
                   } @else {
-                    ADD {{ (freeShippingThreshold - getSubtotal(items)) | currency:'INR':'symbol':'1.0-0' }} MORE FOR COMPLIMENTARY COURIER
+                    ADD {{ (freeShippingThreshold - subtotal) | currency:'INR':'symbol':'1.0-0' }} MORE FOR COMPLIMENTARY COURIER
                   }
                 </span>
                 <span class="sr-threshold-tag">
-                  {{ getShippingProgress(items) }}% THRESHOLD
+                  {{ getShippingProgress() }}% THRESHOLD
                 </span>
               </div>
 
               <div class="sr-progress-track">
-                <div class="sr-progress-fill" [style.width.%]="getShippingProgress(items)"></div>
+                <div class="sr-progress-fill" [style.width.%]="getShippingProgress()"></div>
               </div>
 
               <div class="sr-shipping-footer">
                 <span>FREE OVER: {{ freeShippingThreshold | currency:'INR':'symbol':'1.0-0' }}</span>
-                <span>SUBTOTAL: {{ getSubtotal(items) | currency:'INR':'symbol':'1.0-0' }}</span>
+                <span>SUBTOTAL: {{ subtotal | currency:'INR':'symbol':'1.0-0' }}</span>
               </div>
             </div>
 
@@ -98,14 +114,14 @@
 
                     <div class="sr-item-actions">
                       <div class="sr-qty-stepper">
-                        <button class="sr-qty-btn" aria-label="Decrease quantity" (click)="updateQuantity(item.product.id, item.quantity - 1)">−</button>
+                        <button class="sr-qty-btn" aria-label="Decrease quantity" [disabled]="isMutating" (click)="updateQuantity(item.product.id, item.quantity - 1)">−</button>
                         <span class="sr-qty-value">{{ item.quantity }}</span>
-                        <button class="sr-qty-btn" aria-label="Increase quantity" [disabled]="item.quantity >= maxItemQuantity" (click)="updateQuantity(item.product.id, item.quantity + 1)">+</button>
+                        <button class="sr-qty-btn" aria-label="Increase quantity" [disabled]="isMutating || item.quantity >= maxItemQuantity" (click)="updateQuantity(item.product.id, item.quantity + 1)">+</button>
                       </div>
 
                       <div class="sr-item-links">
                         <a [routerLink]="['/product', item.product.id]" class="sr-link-spec">VIEW SILHOUETTE [↗]</a>
-                        <button type="button" class="sr-link-remove" (click)="removeFromCart(item.product.id)">REMOVE [×]</button>
+                        <button type="button" class="sr-link-remove" [disabled]="isMutating" (click)="removeFromCart(item.product.id)">REMOVE [×]</button>
                       </div>
                     </div>
                   </div>
@@ -136,8 +152,8 @@
             </div>
 
             <div class="sr-summary-row">
-              <span>SUBTOTAL ({{ getItemCount(items) }} UNITS)</span>
-              <span class="sr-summary-value">{{ getSubtotal(items) | currency:'INR':'symbol':'1.0-0' }}</span>
+              <span>SUBTOTAL ({{ totalQuantity }} UNITS)</span>
+              <span class="sr-summary-value">{{ subtotal | currency:'INR':'symbol':'1.0-0' }}</span>
             </div>
 
             <div class="sr-summary-row">
@@ -149,10 +165,10 @@
                 </svg>
               </span>
               <span class="sr-summary-value">
-                @if (getShippingFee(items) === 0) {
+                @if (getShippingFee() === 0) {
                   <span class="sr-free-tag">FREE</span>
                 } @else {
-                  <span>{{ getShippingFee(items) | currency:'INR':'symbol':'1.0-0' }}</span>
+                  <span>{{ getShippingFee() | currency:'INR':'symbol':'1.0-0' }}</span>
                 }
               </span>
             </div>
@@ -166,7 +182,7 @@
               <p class="sr-final-valuation">FINAL VALUATION</p>
               <div class="sr-total-row">
                 <span class="sr-total-label">TOTAL</span>
-                <span class="sr-total-value">{{ getTotal(items) | currency:'INR':'symbol':'1.0-0' }}</span>
+                <span class="sr-total-value">{{ getTotal() | currency:'INR':'symbol':'1.0-0' }}</span>
               </div>
               <p class="sr-total-note">ALL TAXES AND DISPATCH SURCHARGES CALCULATED</p>
             </div>
@@ -174,6 +190,15 @@
             <a class="sr-checkout-btn" routerLink="/checkout">
               PROCEED TO CHECKOUT →
             </a>
+
+            <button
+              type="button"
+              class="sr-clear-btn"
+              [disabled]="isMutating"
+              (click)="clearCart()"
+            >
+              {{ isMutating ? 'SYNCING BAG...' : 'CLEAR BAG [×]' }}
+            </button>
 
             <ul class="sr-trust-list">
               <li>
@@ -201,7 +226,7 @@
         }
 
       </div>
-    } @else {
+    } @else if (initialized) {
       <!-- Clear Empty Cart State -->
       <div class="sr-empty-bag-card">
         <div class="sr-empty-icon">[BAG_STATUS // 00 ALLOCATIONS]</div>
@@ -211,6 +236,8 @@
           EXPLORE NEW DROPS →
         </a>
       </div>
+    }
+      }
     }
 
   </div>

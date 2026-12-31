@@ -7,6 +7,7 @@ import { WishlistService } from '../../../core/service/wishlist.service';
 import { logout } from '../../../core/store/auth.actions';
 import { AuthState } from '../../../core/store/auth.reducer';
 import { selectCurrentUser } from '../../../core/store/auth.selectors';
+import { AuthService } from '../../../core/service/auth.service';
 
 @Component({
   selector: 'app-admin-sidebar',
@@ -20,6 +21,7 @@ export class AdminSidebarComponent {
   private readonly router = inject(Router);
   private readonly cartService = inject(CartService);
   private readonly wishlistService = inject(WishlistService);
+  private readonly authService = inject(AuthService);
 
   @Input() isOpen = false;
   @Output() closeSidebar = new EventEmitter<void>();
@@ -31,7 +33,7 @@ export class AdminSidebarComponent {
   }
 
   onLogout(): void {
-    localStorage.removeItem('currentUser');
+    this.authService.clearSession();
     this.cartService.clearCurrentUser();
     this.wishlistService.clearCurrentUser();
     this.store.dispatch(logout());

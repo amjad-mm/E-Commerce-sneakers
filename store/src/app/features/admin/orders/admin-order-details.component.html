@@ -209,9 +209,9 @@
               <span class="sr-payment-label">PAYMENT SETTLEMENT:</span>
               <div class="sr-payment-details">
                 <span class="sr-pay-type">
-                  {{ order.paymentMethod === 'online-payment' ? 'ONLINE PRE-PAID' : 'CASH ON DELIVERY (COD)' }}
+                  {{ paymentMethodLabel(order.paymentMethod) }}
                 </span>
-                <span class="sr-pay-status">[VERIFIED TRANSACTION]</span>
+                <span class="sr-pay-status">[PAYMENT {{ (order.paymentStatus || 'pending') | uppercase }} // NOT CHARGED ONLINE]</span>
               </div>
             </div>
           </div>

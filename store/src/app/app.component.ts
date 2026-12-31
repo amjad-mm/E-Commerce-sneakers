@@ -1,4 +1,5 @@
 import { Component } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { RouterOutlet } from '@angular/router';
 import { FooterComponent, } from './shared/footer/footer.component';
@@ -13,9 +14,7 @@ import { LoginComponent } from './features/login/login.component';
 import { Store } from '@ngrx/store';
 import { hydrateAuth } from './core/store/auth.actions';
 import { user } from './core/models/user.models';
-import { hydrateOrders } from './core/store/order.actions';
-import { selectOrders } from './core/store/order.selectors';
-import { Order } from './core/models/order.model';
+import { clearOrders } from './core/store/order.actions';
 import { NotificationComponent } from './shared/notification/notification.component';
 import { CartService } from './core/service/cart.service';
 import { WishlistService } from './core/service/wishlist.service';
@@ -45,48 +44,82 @@ export class AppComponent {
     private readonly notificationService: NotificationService,
     private readonly themeService: ThemeService
   ) {
+    // Orders are authoritative on the backend and scoped to the current JWT.
+    // Remove the legacy shared localStorage cache to prevent cross-account leaks.
+    try {
+      localStorage.removeItem('sole-raw-orders');
+    } catch {
+      // Ignore storage access failures in restricted browser contexts.
+    }
     this.restoreUserSession();
-    this.restoreOrders();
   }
 
   private restoreUserSession(): void {
     const storedUser = localStorage.getItem('currentUser');
+    const hasAccessToken = this.authService.hasAccessToken();
     let currentUser: user | null = null;
 
-    try {
-      if (storedUser) {
-        currentUser = JSON.parse(storedUser) as user;
+    if (storedUser && hasAccessToken) {
+      try {
+        const parsed = JSON.parse(storedUser) as user & { password?: unknown };
+        const { password: _password, ...safeUser } = parsed;
+        currentUser = safeUser;
+      } catch {
+        this.authService.clearSession();
       }
-    } catch {
-      localStorage.removeItem('currentUser');
     }
 
-    if (currentUser?.isBlocked) {
+    if (!currentUser) {
+      if (storedUser || hasAccessToken) {
+        this.authService.clearSession();
+      }
+      this.clearLocalSessionState();
+      return;
+    }
+
+    if (currentUser.isBlocked) {
       this.terminateBlockedSession(currentUser.email);
       return;
     }
 
     this.store.dispatch(hydrateAuth({ user: currentUser }));
-    this.cartService.setUser(currentUser ? currentUser.email : null);
-    this.wishlistService.setUser(currentUser ? currentUser.email : null);
+    this.cartService.setUser(currentUser.email);
+    this.wishlistService.setUser(currentUser.email);
 
-    // Live verification in background
-    if (currentUser) {
-      this.authService.getUserByEmail(currentUser.email).subscribe({
-        next: (dbUser) => {
-          if (dbUser && dbUser.isBlocked) {
-            this.terminateBlockedSession(dbUser.email);
-          }
+    // Live verification against the authenticated backend identity.
+    this.authService.getCurrentUser().subscribe({
+      next: (verifiedUser) => {
+        if (verifiedUser.isBlocked) {
+          this.terminateBlockedSession(verifiedUser.email);
+          return;
         }
-      });
-    }
+
+        this.store.dispatch(hydrateAuth({ user: verifiedUser }));
+        this.cartService.setUser(verifiedUser.email);
+        this.wishlistService.setUser(verifiedUser.email);
+      },
+      error: (error: HttpErrorResponse) => {
+        if (error.status === 403 && error.error?.code === 'ACCOUNT_BLOCKED') {
+          this.terminateBlockedSession(error.error?.email || currentUser?.email || '');
+          return;
+        }
+
+        this.authService.clearSession();
+        this.clearLocalSessionState();
+      }
+    });
+  }
+
+  private clearLocalSessionState(): void {
+    this.store.dispatch(hydrateAuth({ user: null }));
+    this.store.dispatch(clearOrders());
+    this.cartService.setUser(null);
+    this.wishlistService.setUser(null);
   }
 
   private terminateBlockedSession(email: string): void {
-    localStorage.removeItem('currentUser');
-    this.store.dispatch(hydrateAuth({ user: null }));
-    this.cartService.setUser(null);
-    this.wishlistService.setUser(null);
+    this.authService.clearSession();
+    this.clearLocalSessionState();
     this.notificationService.show(
       'Your account has been banned or blocked by administration. Access denied.',
       'error'
@@ -94,24 +127,6 @@ export class AppComponent {
     if (!this.isAuthRoute()) {
       void this.router.navigate(['/login'], { queryParams: { banned: 'true', email } });
     }
-  }
-
-  private restoreOrders(): void {
-    const storedOrders = localStorage.getItem('sole-raw-orders');
-    let orders: Order[] = [];
-
-    try {
-      if (storedOrders) {
-        orders = JSON.parse(storedOrders) as Order[];
-      }
-    } catch {
-      localStorage.removeItem('sole-raw-orders');
-    }
-
-    this.store.dispatch(hydrateOrders({ orders }));
-    this.store.select(selectOrders).subscribe((currentOrders) => {
-      localStorage.setItem('sole-raw-orders', JSON.stringify(currentOrders));
-    });
   }
 
   isHomeRoute(): boolean {

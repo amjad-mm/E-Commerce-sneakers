@@ -9,11 +9,36 @@ export const selectCartItems = createSelector(
 );
 
 export const selectCartItemCount = createSelector(
-  selectCartItems,
-  (items) => items.reduce((total, item) => total + item.quantity, 0)
+  selectCartState,
+  (state) => state.totalQuantity
 );
 
 export const selectCartSubtotal = createSelector(
-  selectCartItems,
-  (items) => items.reduce((total, item) => total + item.product.price * item.quantity, 0)
+  selectCartState,
+  (state) => state.subtotal
+);
+
+export const selectCartTotal = createSelector(
+  selectCartState,
+  (state) => state.total
+);
+
+export const selectCartIsLoading = createSelector(
+  selectCartState,
+  (state) => state.isLoading
+);
+
+export const selectCartIsMutating = createSelector(
+  selectCartState,
+  (state) => state.pendingMutations > 0
+);
+
+export const selectCartInitialized = createSelector(
+  selectCartState,
+  (state) => state.initialized
+);
+
+export const selectCartError = createSelector(
+  selectCartState,
+  (state) => state.error
 );

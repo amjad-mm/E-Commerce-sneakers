@@ -14,6 +14,7 @@ export const orderReducer = createReducer(
   initialOrderState,
   on(OrderActions.hydrateOrders, (_state, { orders }) => ({ orders })),
   on(OrderActions.placeOrder, (state, { order }) => ({
-    orders: [order, ...state.orders]
-  }))
+    orders: [order, ...state.orders.filter((existing) => existing.id !== order.id)]
+  })),
+  on(OrderActions.clearOrders, () => ({ orders: [] }))
 );

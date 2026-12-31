@@ -1,10 +1,10 @@
 import { AsyncPipe, CommonModule, CurrencyPipe } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { CartItem, CartService } from '../../core/service/cart.service';
 import { NotificationService } from '../../core/service/notification.service';
 import { SettingsService } from '../../core/service/settings.service';
-
 import { FormsModule } from '@angular/forms';
 
 @Component({
@@ -18,6 +18,7 @@ export class CartComponent implements OnInit {
   private readonly cartService = inject(CartService);
   private readonly notificationService = inject(NotificationService);
   private readonly settingsService = inject(SettingsService);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly items$ = this.cartService.items$;
   readonly maxItemQuantity = this.cartService.maxItemQuantity;
@@ -26,48 +27,122 @@ export class CartComponent implements OnInit {
   freeShippingThreshold = 10000;
   couponCode = '';
 
+  subtotal = 0;
+  totalQuantity = 0;
+  isLoading = true;
+  isMutating = false;
+  initialized = false;
+  error: string | null = null;
+
   ngOnInit(): void {
-    this.settingsService.settings$.subscribe((settings) => {
+    this.settingsService.settings$.pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe((settings) => {
       if (settings?.shipping) {
         this.standardShippingFee = settings.shipping.standardShippingFee;
         this.freeShippingThreshold = settings.shipping.freeShippingThreshold;
       }
     });
+
+    this.cartService.subtotal$.pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe((subtotal) => {
+      this.subtotal = subtotal;
+    });
+
+    this.cartService.totalQuantity$.pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe((totalQuantity) => {
+      this.totalQuantity = totalQuantity;
+    });
+
+    this.cartService.isLoading$.pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe((isLoading) => {
+      this.isLoading = isLoading;
+    });
+
+    this.cartService.isMutating$.pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe((isMutating) => {
+      this.isMutating = isMutating;
+    });
+
+    this.cartService.initialized$.pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe((initialized) => {
+      this.initialized = initialized;
+    });
+
+    this.cartService.error$.pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe((error) => {
+      this.error = error;
+    });
   }
 
-  getItemCount(items: CartItem[]): number {
-    return this.cartService.getTotalQuantity(items);
+  getItemCount(): number {
+    return this.totalQuantity;
   }
 
-  getSubtotal(items: CartItem[]): number {
-    return this.cartService.getSubtotal(items);
+  getSubtotal(): number {
+    return this.subtotal;
   }
 
-  getShippingFee(items: CartItem[]): number {
-    const subtotal = this.getSubtotal(items);
-    if (subtotal === 0 || subtotal >= this.freeShippingThreshold) {
+  getShippingFee(): number {
+    if (this.subtotal === 0 || this.subtotal >= this.freeShippingThreshold) {
       return 0;
     }
     return this.standardShippingFee;
   }
 
-  getTotal(items: CartItem[]): number {
-    return this.getSubtotal(items) + this.getShippingFee(items);
+  getTotal(): number {
+    return this.subtotal + this.getShippingFee();
   }
 
-  getShippingProgress(items: CartItem[]): number {
-    const subtotal = this.getSubtotal(items);
+  getShippingProgress(): number {
     if (this.freeShippingThreshold <= 0) return 100;
-    return Math.min(100, Math.round((subtotal / this.freeShippingThreshold) * 100));
+    return Math.min(100, Math.round((this.subtotal / this.freeShippingThreshold) * 100));
+  }
+
+  retryLoad(): void {
+    this.cartService.refreshCart();
   }
 
   updateQuantity(productId: string | number, quantity: number): void {
-    this.cartService.updateQuantity(productId, quantity);
+    if (this.isMutating) {
+      return;
+    }
+
+    this.cartService.updateQuantity(productId, quantity).subscribe({
+      error: (error: unknown) => this.showError(error)
+    });
   }
 
   removeFromCart(productId: string | number): void {
-    this.cartService.removeFromCart(productId);
-    this.notificationService.show('Item removed from your bag', 'info');
+    if (this.isMutating) {
+      return;
+    }
+
+    this.cartService.removeFromCart(productId).subscribe({
+      next: () => {
+        this.notificationService.show('Item removed from your bag', 'info');
+      },
+      error: (error: unknown) => this.showError(error)
+    });
+  }
+
+  clearCart(): void {
+    if (this.isMutating) {
+      return;
+    }
+
+    this.cartService.clearCart().subscribe({
+      next: () => {
+        this.notificationService.show('Bag cleared', 'info');
+      },
+      error: (error: unknown) => this.showError(error)
+    });
   }
 
   applyCoupon(): void {
@@ -83,5 +158,12 @@ export class CartComponent implements OnInit {
 
   trackByProductId(_: number, item: CartItem): string | number {
     return item.product.id;
+  }
+
+  private showError(error: unknown): void {
+    const message = error instanceof Error
+      ? error.message
+      : 'Unable to update your bag. Please try again.';
+    this.notificationService.show(message, 'error');
   }
 }

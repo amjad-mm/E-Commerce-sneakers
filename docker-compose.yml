@@ -1,0 +1,35 @@
+# Application services only. The existing SQL Server container
+# (soleraw-sqlserver) and its volume (soleraw-sql-data) are intentionally
+# external and are not managed, recreated, or removed by this Compose file.
+services:
+  api:
+    build:
+      context: ./store/server
+      dockerfile: SoleRaw.Api/Dockerfile
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: ${ConnectionStrings__DefaultConnection:?Set ConnectionStrings__DefaultConnection in .env}
+      Jwt__SigningKey: ${Jwt__SigningKey:?Set Jwt__SigningKey in .env}
+      Jwt__Issuer: ${Jwt__Issuer:-SoleRaw.Api}
+      Jwt__Audience: ${Jwt__Audience:-SoleRaw.Client}
+      Jwt__AccessTokenMinutes: ${Jwt__AccessTokenMinutes:-60}
+      Cors__AllowedOrigins__0: ${APP_ORIGIN:-http://localhost:8080}
+      AdminSeed__Email: ${AdminSeed__Email:-}
+      AdminSeed__Password: ${AdminSeed__Password:-}
+      AdminSeed__Name: ${AdminSeed__Name:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    expose:
+      - "8080"
+
+  web:
+    build:
+      context: ./store
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-8080}:80"

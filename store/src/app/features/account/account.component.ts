@@ -1,11 +1,20 @@
 import { AsyncPipe, CurrencyPipe, DatePipe, UpperCasePipe } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { Component, DestroyRef, OnDestroy, OnInit, inject } from '@angular/core';
+import {
+  AbstractControl,
+  FormBuilder,
+  ReactiveFormsModule,
+  ValidationErrors,
+  ValidatorFn,
+  Validators
+} from '@angular/forms';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
 import { Store } from '@ngrx/store';
 import { combineLatest, map, take } from 'rxjs';
-import { Address } from '../../core/models/address.model';
+import { Address, AddressRequest, AddressType } from '../../core/models/address.model';
 import { Order } from '../../core/models/order.model';
+import { CustomerProfile } from '../../core/models/profile.model';
 import { user } from '../../core/models/user.models';
 import { AddressService } from '../../core/service/address.service';
 import { AuthService } from '../../core/service/auth.service';
@@ -26,7 +35,7 @@ import { selectOrders } from '../../core/store/order.selectors';
   templateUrl: './account.component.html',
   styleUrl: './account.component.css'
 })
-export class AccountComponent implements OnInit {
+export class AccountComponent implements OnInit, OnDestroy {
   private readonly store = inject(Store<{ auth: AuthState; orders: OrderState }>);
   private readonly authService = inject(AuthService);
   private readonly addressService = inject(AddressService);
@@ -36,6 +45,8 @@ export class AccountComponent implements OnInit {
   private readonly wishlistService = inject(WishlistService);
   private readonly formBuilder = inject(FormBuilder);
   private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  private sessionVersion = 0;
 
   readonly currentUser$ = this.store.select(selectCurrentUser);
   readonly storeOrders$ = this.store.select(selectOrders);
@@ -51,32 +62,50 @@ export class AccountComponent implements OnInit {
     map((items) => items.length)
   );
 
-  // Profile Form State
+  // Profile State
+  profile: CustomerProfile | null = null;
+  isLoadingProfile = true;
+  profileError: string | null = null;
+  profileSubmitError = '';
   isEditingProfile = false;
   isSavingProfile = false;
   readonly profileForm = this.formBuilder.nonNullable.group({
-    name: ['', [Validators.required, Validators.minLength(2), Validators.maxLength(80)]],
+    name: ['', [Validators.required, Validators.minLength(2), Validators.maxLength(120)]],
     email: ['', [Validators.required, Validators.email]],
     phone: ['', [Validators.pattern(/^[0-9+() -]{7,20}$/)]]
   });
 
+  // Password State
+  passwordSubmitted = false;
+  isChangingPassword = false;
+  passwordSubmitError = '';
+  readonly passwordForm = this.formBuilder.nonNullable.group({
+    currentPassword: ['', [Validators.required]],
+    newPassword: ['', passwordValidator],
+    confirmPassword: ['', [Validators.required]]
+  }, { validators: passwordsMatchValidator });
+
   // Address State
   addresses: Address[] = [];
   isLoadingAddresses = true;
+  addressError: string | null = null;
+  addressActionError = '';
   showAddressForm = false;
-  editingAddressId: string | null = null;
+  editingAddressId: number | null = null;
   isSavingAddress = false;
+  isAddressMutating = false;
 
   readonly addressForm = this.formBuilder.nonNullable.group({
-    type: ['home' as Address['type'], Validators.required],
-    fullName: ['', [Validators.required, Validators.minLength(2)]],
-    phone: ['', [Validators.required, Validators.pattern(/^[0-9+() -]{7,20}$/)]],
-    addressLine1: ['', [Validators.required, Validators.minLength(5)]],
-    addressLine2: [''],
-    city: ['', [Validators.required, Validators.minLength(2)]],
-    state: ['', [Validators.required, Validators.minLength(2)]],
-    pincode: ['', [Validators.required, Validators.pattern(/^\d{6}$/)]],
-    landmark: [''],
+    addressType: ['Home' as AddressType, Validators.required],
+    fullName: ['', [Validators.required, Validators.minLength(2), Validators.maxLength(120)]],
+    phoneNumber: ['', [Validators.required, Validators.pattern(/^[0-9+() -]{7,20}$/)]],
+    addressLine1: ['', [Validators.required, Validators.minLength(5), Validators.maxLength(200)]],
+    addressLine2: ['', [Validators.maxLength(200)]],
+    city: ['', [Validators.required, Validators.minLength(2), Validators.maxLength(60)]],
+    state: ['', [Validators.required, Validators.minLength(2), Validators.maxLength(60)]],
+    postalCode: ['', [Validators.required, Validators.pattern(/^\d{6}$/)]],
+    country: ['India', [Validators.required, Validators.minLength(2), Validators.maxLength(80)]],
+    landmark: ['', [Validators.maxLength(200)]],
     isDefault: [false]
   });
 
@@ -112,102 +141,299 @@ export class AccountComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    this.loadProfile();
     this.currentUser$.pipe(take(1)).subscribe((currentUser) => {
       if (currentUser) {
-        this.loadAddresses(currentUser.email);
+        this.loadAddresses();
         this.loadUserOrders(currentUser.email);
       } else {
+        this.addresses = [];
         this.isLoadingAddresses = false;
         this.isLoadingOrders = false;
       }
     });
   }
 
+  ngOnDestroy(): void {
+    this.sessionVersion += 1;
+  }
+
   // --- Profile Actions ---
-  startEditProfile(): void {
-    this.currentUser$.pipe(take(1)).subscribe((currentUser) => {
-      if (currentUser) {
-        this.profileForm.setValue({
-          name: currentUser.name || '',
-          email: currentUser.email || '',
-          phone: currentUser.phone || ''
-        });
-        this.isEditingProfile = true;
+  loadProfile(): void {
+    const sessionToken = this.authService.getAccessToken();
+    const sessionVersion = this.sessionVersion;
+    this.isLoadingProfile = true;
+    this.profileError = null;
+
+    if (!sessionToken) {
+      this.profile = null;
+      this.isLoadingProfile = false;
+      this.profileError = 'Your session has expired. Please sign in again.';
+      return;
+    }
+
+    this.authService.getProfile().pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe({
+      next: (profile) => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
+        }
+
+        this.profile = profile;
+        this.isLoadingProfile = false;
+        this.profileError = null;
+        this.syncAuthenticatedUser(profile);
+      },
+      error: (error: unknown) => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
+        }
+
+        this.profile = null;
+        this.isLoadingProfile = false;
+        this.profileError = this.describeProfileLoadError(error);
       }
     });
   }
 
+  retryLoadProfile(): void {
+    if (this.isLoadingProfile) {
+      return;
+    }
+    this.loadProfile();
+  }
+
+  startEditProfile(): void {
+    if (!this.profile || this.isSavingProfile) {
+      return;
+    }
+
+    this.profileForm.setValue({
+      name: this.profile.name,
+      email: this.profile.email,
+      phone: this.profile.phoneNumber ?? ''
+    });
+    this.profileSubmitError = '';
+    this.isEditingProfile = true;
+  }
+
   cancelEditProfile(): void {
+    if (this.isSavingProfile) {
+      return;
+    }
+    this.profileSubmitError = '';
     this.isEditingProfile = false;
   }
 
-  saveProfile(currentUser: user): void {
+  saveProfile(): void {
+    if (this.isSavingProfile) {
+      return;
+    }
+
+    this.profileSubmitError = '';
     if (this.profileForm.invalid) {
       this.profileForm.markAllAsTouched();
       return;
     }
 
-    this.isSavingProfile = true;
+    if (!this.profile) {
+      this.profileSubmitError = 'Profile data is not available. Please retry loading your profile.';
+      return;
+    }
+
+    const sessionToken = this.authService.getAccessToken();
+    const sessionVersion = this.sessionVersion;
+    if (!sessionToken) {
+      this.profileSubmitError = 'Your session has expired. Please sign in again.';
+      return;
+    }
+
     const formValues = this.profileForm.getRawValue();
-    const updatedUser: user = {
-      ...currentUser,
+    this.isSavingProfile = true;
+    this.authService.updateProfile({
       name: formValues.name.trim(),
-      email: formValues.email.trim(),
-      phone: formValues.phone.trim()
-    };
+      phoneNumber: formValues.phone.trim() || null
+    }).pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe({
+      next: (savedProfile) => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
+        }
 
-    const targetId = currentUser.id ?? currentUser.email;
-
-    this.authService.updateUser(targetId, {
-      name: updatedUser.name,
-      email: updatedUser.email,
-      phone: updatedUser.phone
-    }).subscribe({
-      next: (savedUser) => {
-        const mergedUser = { ...currentUser, ...savedUser };
-        localStorage.setItem('currentUser', JSON.stringify(mergedUser));
-        this.store.dispatch(hydrateAuth({ user: mergedUser }));
+        this.profile = savedProfile;
         this.isSavingProfile = false;
         this.isEditingProfile = false;
-        this.notificationService.show('PROFILE TELEMETRY UPDATED SUCCESSFULLY.', 'success');
+        this.profileSubmitError = '';
+        this.syncAuthenticatedUser(savedProfile);
+        this.notificationService.show('PROFILE CREDENTIALS UPDATED SUCCESSFULLY.', 'success');
       },
-      error: () => {
-        localStorage.setItem('currentUser', JSON.stringify(updatedUser));
-        this.store.dispatch(hydrateAuth({ user: updatedUser }));
+      error: (error: unknown) => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
+        }
+
         this.isSavingProfile = false;
-        this.isEditingProfile = false;
-        this.notificationService.show('PROFILE UPDATED (LOCAL CACHE).', 'info');
+        const message = this.describeProfileMutationError(error);
+        this.profileSubmitError = message;
+        this.notificationService.show(message, 'error');
+      }
+    });
+  }
+
+  isPasswordMismatch(): boolean {
+    return this.passwordForm.hasError('passwordMismatch') &&
+      (this.passwordForm.controls.confirmPassword.touched || this.passwordSubmitted);
+  }
+
+  newPasswordError(): string {
+    const errors = this.passwordForm.controls.newPassword.errors;
+    if (!errors) {
+      return '';
+    }
+    if (errors['required']) {
+      return 'New password is required.';
+    }
+    if (errors['minlength']) {
+      return 'Use at least 8 characters.';
+    }
+    if (errors['maxlength']) {
+      return 'Use no more than 128 characters.';
+    }
+    if (errors['uppercase']) {
+      return 'Include one uppercase letter.';
+    }
+    if (errors['lowercase']) {
+      return 'Include one lowercase letter.';
+    }
+    if (errors['number']) {
+      return 'Include one number.';
+    }
+    return 'Include one special character.';
+  }
+
+  changePassword(): void {
+    if (this.isChangingPassword) {
+      return;
+    }
+
+    this.passwordSubmitError = '';
+    this.passwordSubmitted = true;
+    this.passwordForm.markAllAsTouched();
+    if (this.passwordForm.invalid) {
+      return;
+    }
+
+    const sessionToken = this.authService.getAccessToken();
+    const sessionVersion = this.sessionVersion;
+    if (!sessionToken) {
+      this.passwordSubmitError = 'Your session has expired. Please sign in again.';
+      return;
+    }
+
+    const { currentPassword, newPassword } = this.passwordForm.getRawValue();
+    this.isChangingPassword = true;
+    this.authService.changePassword({
+      currentPassword,
+      newPassword
+    }).pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe({
+      next: () => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
+        }
+
+        this.isChangingPassword = false;
+        this.passwordSubmitted = false;
+        this.passwordForm.reset();
+        this.notificationService.show(
+          'PASSWORD CHANGED SUCCESSFULLY. PLEASE SIGN IN AGAIN.',
+          'success'
+        );
+        this.clearSessionState();
+        void this.router.navigate(['/login']);
+      },
+      error: (error: unknown) => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
+        }
+
+        this.isChangingPassword = false;
+        const message = this.describePasswordError(error);
+        this.passwordSubmitError = message;
+        this.notificationService.show(message, 'error');
       }
     });
   }
 
   // --- Address Actions ---
-  loadAddresses(userEmail: string): void {
-    this.isLoadingAddresses = true;
-    this.addressService.getAddresses(userEmail).subscribe({
+  loadAddresses(silent = false): void {
+    const sessionToken = this.authService.getAccessToken();
+    const sessionVersion = this.sessionVersion;
+    if (!sessionToken) {
+      this.addresses = [];
+      this.isLoadingAddresses = false;
+      this.addressError = 'Your session has expired. Please sign in again.';
+      return;
+    }
+
+    if (!silent) {
+      this.isLoadingAddresses = true;
+    }
+    this.addressError = null;
+
+    this.addressService.getAddresses().pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe({
       next: (data) => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
+        }
+
         this.addresses = data || [];
         this.isLoadingAddresses = false;
+        this.addressError = null;
       },
-      error: () => {
-        this.addresses = [];
+      error: (error: unknown) => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
+        }
+
+        if (!silent) {
+          this.addresses = [];
+        }
         this.isLoadingAddresses = false;
+        this.addressError = this.describeAddressLoadError(error);
       }
     });
   }
 
+  retryLoadAddresses(): void {
+    if (this.isLoadingAddresses) {
+      return;
+    }
+    this.loadAddresses();
+  }
+
   openAddAddressForm(): void {
+    if (this.isSavingAddress || this.isAddressMutating) {
+      return;
+    }
     this.editingAddressId = null;
+    this.addressActionError = '';
     this.currentUser$.pipe(take(1)).subscribe((currentUser) => {
       this.addressForm.reset({
-        type: 'home',
+        addressType: 'Home',
         fullName: currentUser?.name || '',
-        phone: currentUser?.phone || '',
+        phoneNumber: currentUser?.phone || '',
         addressLine1: '',
         addressLine2: '',
         city: '',
         state: '',
-        pincode: '',
+        postalCode: '',
+        country: 'India',
         landmark: '',
         isDefault: this.addresses.length === 0
       });
@@ -216,16 +442,21 @@ export class AccountComponent implements OnInit {
   }
 
   editAddress(addr: Address): void {
+    if (this.isSavingAddress || this.isAddressMutating) {
+      return;
+    }
     this.editingAddressId = addr.id;
+    this.addressActionError = '';
     this.addressForm.setValue({
-      type: addr.type,
+      addressType: addr.addressType,
       fullName: addr.fullName,
-      phone: addr.phone,
+      phoneNumber: addr.phoneNumber,
       addressLine1: addr.addressLine1,
       addressLine2: addr.addressLine2 || '',
       city: addr.city,
       state: addr.state,
-      pincode: addr.pincode,
+      postalCode: addr.postalCode,
+      country: addr.country || 'India',
       landmark: addr.landmark || '',
       isDefault: addr.isDefault
     });
@@ -233,126 +464,173 @@ export class AccountComponent implements OnInit {
   }
 
   closeAddressForm(): void {
+    if (this.isSavingAddress) {
+      return;
+    }
     this.showAddressForm = false;
     this.editingAddressId = null;
+    this.addressActionError = '';
     this.addressForm.reset();
   }
 
   saveAddress(): void {
+    if (this.isSavingAddress || this.isAddressMutating) {
+      return;
+    }
     if (this.addressForm.invalid) {
       this.addressForm.markAllAsTouched();
       return;
     }
 
-    this.currentUser$.pipe(take(1)).subscribe((currentUser) => {
-      if (!currentUser) return;
+    const sessionToken = this.authService.getAccessToken();
+    const sessionVersion = this.sessionVersion;
+    if (!sessionToken) {
+      this.addressActionError = 'Your session has expired. Please sign in again.';
+      return;
+    }
 
-      this.isSavingAddress = true;
-      const formVal = this.addressForm.getRawValue();
+    const formVal = this.addressForm.getRawValue();
+    const request: AddressRequest = {
+      addressType: formVal.addressType,
+      fullName: formVal.fullName.trim(),
+      phoneNumber: formVal.phoneNumber.trim(),
+      addressLine1: formVal.addressLine1.trim(),
+      addressLine2: formVal.addressLine2.trim() || null,
+      city: formVal.city.trim(),
+      state: formVal.state.trim(),
+      postalCode: formVal.postalCode.trim(),
+      country: formVal.country.trim(),
+      landmark: formVal.landmark.trim() || null,
+      isDefault: formVal.isDefault || (this.editingAddressId === null && this.addresses.length === 0)
+    };
 
-      if (this.editingAddressId) {
-        const updated: Partial<Address> = {
-          type: formVal.type,
-          fullName: formVal.fullName.trim(),
-          phone: formVal.phone.trim(),
-          addressLine1: formVal.addressLine1.trim(),
-          addressLine2: formVal.addressLine2?.trim() || '',
-          city: formVal.city.trim(),
-          state: formVal.state.trim(),
-          pincode: formVal.pincode.trim(),
-          landmark: formVal.landmark?.trim() || '',
-          isDefault: formVal.isDefault
-        };
+    this.isSavingAddress = true;
+    this.addressActionError = '';
+    const request$ = this.editingAddressId !== null
+      ? this.addressService.updateAddress(this.editingAddressId, request)
+      : this.addressService.addAddress(request);
 
-        this.addressService.updateAddress(this.editingAddressId, updated).subscribe({
-          next: () => {
-            if (formVal.isDefault) {
-              this.addressService.setDefaultAddress(this.editingAddressId!, currentUser.email).subscribe(() => {
-                this.finishAddressSave('ADDRESS COORDINATES UPDATED.');
-              });
-            } else {
-              this.finishAddressSave('ADDRESS COORDINATES UPDATED.');
-            }
-          },
-          error: () => {
-            this.isSavingAddress = false;
-            this.notificationService.show('FAILED TO UPDATE ADDRESS.', 'error');
-          }
-        });
-      } else {
-        const newAddress: Address = {
-          id: `ADDR-${Date.now()}`,
-          userId: currentUser.id ?? currentUser.email,
-          userEmail: currentUser.email,
-          type: formVal.type,
-          fullName: formVal.fullName.trim(),
-          phone: formVal.phone.trim(),
-          addressLine1: formVal.addressLine1.trim(),
-          addressLine2: formVal.addressLine2?.trim() || '',
-          city: formVal.city.trim(),
-          state: formVal.state.trim(),
-          pincode: formVal.pincode.trim(),
-          landmark: formVal.landmark?.trim() || '',
-          isDefault: formVal.isDefault || this.addresses.length === 0
-        };
+    request$.pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe({
+      next: () => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
+        }
 
-        this.addressService.addAddress(newAddress).subscribe({
-          next: (saved) => {
-            if (saved.isDefault && this.addresses.length > 0) {
-              this.addressService.setDefaultAddress(saved.id, currentUser.email).subscribe(() => {
-                this.finishAddressSave('NEW DISPATCH ADDRESS RECORDED.');
-              });
-            } else {
-              this.finishAddressSave('NEW DISPATCH ADDRESS RECORDED.');
-            }
-          },
-          error: () => {
-            this.isSavingAddress = false;
-            this.notificationService.show('FAILED TO REGISTER ADDRESS.', 'error');
-          }
-        });
+        const message = this.editingAddressId !== null
+          ? 'ADDRESS COORDINATES UPDATED.'
+          : 'NEW DISPATCH ADDRESS RECORDED.';
+        this.isSavingAddress = false;
+        this.closeAddressForm();
+        this.loadAddresses(true);
+        this.notificationService.show(message, 'success');
+      },
+      error: (error: unknown) => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
+        }
+
+        this.isSavingAddress = false;
+        const message = this.describeAddressMutationError(error, 'Unable to save the address. Please try again.');
+        this.addressActionError = message;
+        this.notificationService.show(message, 'error');
       }
     });
   }
 
-  private finishAddressSave(msg: string): void {
-    this.currentUser$.pipe(take(1)).subscribe((currentUser) => {
-      if (currentUser) this.loadAddresses(currentUser.email);
-    });
-    this.isSavingAddress = false;
-    this.closeAddressForm();
-    this.notificationService.show(msg, 'success');
-  }
-
   makeDefaultAddress(addr: Address): void {
-    this.currentUser$.pipe(take(1)).subscribe((currentUser) => {
-      if (!currentUser) return;
-      this.addressService.setDefaultAddress(addr.id, currentUser.email).subscribe({
-        next: () => {
-          this.loadAddresses(currentUser.email);
-          this.notificationService.show(`DEFAULT DESTINATION SET TO ${addr.type.toUpperCase()}.`, 'success');
-        },
-        error: () => {
-          this.notificationService.show('UNABLE TO UPDATE DEFAULT ADDRESS.', 'error');
+    if (this.isAddressMutating || this.isSavingAddress) {
+      return;
+    }
+    const sessionToken = this.authService.getAccessToken();
+    const sessionVersion = this.sessionVersion;
+    if (!sessionToken) {
+      this.notificationService.show('Your session has expired. Please sign in again.', 'error');
+      return;
+    }
+
+    this.isAddressMutating = true;
+    this.addressActionError = '';
+    this.addressService.setDefaultAddress(addr.id).pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe({
+      next: () => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
         }
-      });
+
+        this.isAddressMutating = false;
+        this.loadAddresses(true);
+        this.notificationService.show(
+          `DEFAULT DESTINATION SET TO ${addr.addressType.toUpperCase()}.`,
+          'success'
+        );
+      },
+      error: (error: unknown) => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
+        }
+
+        this.isAddressMutating = false;
+        const message = this.describeAddressMutationError(
+          error,
+          'Unable to update the default address. Please try again.'
+        );
+        this.addressActionError = message;
+        this.notificationService.show(message, 'error');
+      }
     });
   }
 
   confirmDeleteAddress(addr: Address): void {
-    if (confirm(`REMOVE ${addr.type.toUpperCase()} ADDRESS (${addr.fullName}) FROM SAVED COORDINATES?`)) {
-      this.addressService.deleteAddress(addr.id).subscribe({
-        next: () => {
-          this.currentUser$.pipe(take(1)).subscribe((currentUser) => {
-            if (currentUser) this.loadAddresses(currentUser.email);
-          });
-          this.notificationService.show('ADDRESS REMOVED FROM DOSSIER.', 'info');
-        },
-        error: () => {
-          this.notificationService.show('FAILED TO DELETE ADDRESS.', 'error');
-        }
-      });
+    if (this.isAddressMutating || this.isSavingAddress) {
+      return;
     }
+    if (!confirm(`REMOVE ${addr.addressType.toUpperCase()} ADDRESS (${addr.fullName}) FROM SAVED COORDINATES?`)) {
+      return;
+    }
+
+    const sessionToken = this.authService.getAccessToken();
+    const sessionVersion = this.sessionVersion;
+    if (!sessionToken) {
+      this.notificationService.show('Your session has expired. Please sign in again.', 'error');
+      return;
+    }
+
+    this.isAddressMutating = true;
+    this.addressActionError = '';
+    this.addressService.deleteAddress(addr.id).pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe({
+      next: () => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
+        }
+
+        this.isAddressMutating = false;
+        if (this.editingAddressId === addr.id) {
+          this.showAddressForm = false;
+          this.editingAddressId = null;
+          this.addressForm.reset();
+        }
+        this.loadAddresses(true);
+        this.notificationService.show('ADDRESS REMOVED FROM DOSSIER.', 'info');
+      },
+      error: (error: unknown) => {
+        if (!this.isCurrentSession(sessionToken, sessionVersion)) {
+          return;
+        }
+
+        this.isAddressMutating = false;
+        const message = this.describeAddressMutationError(
+          error,
+          'Failed to delete the address. Please try again.'
+        );
+        this.addressActionError = message;
+        this.notificationService.show(message, 'error');
+      }
+    });
   }
 
   loadUserOrders(userEmail: string): void {
@@ -380,11 +658,183 @@ export class AccountComponent implements OnInit {
   }
 
   onLogout(): void {
-    localStorage.removeItem('currentUser');
-    this.cartService.clearCurrentUser();
-    this.wishlistService.clearCurrentUser();
-    this.store.dispatch(logout());
+    this.clearSessionState();
     this.notificationService.show('SESSION TERMINATED. SIGNED OUT.', 'info');
     void this.router.navigate(['/login']);
   }
+
+  private clearSessionState(): void {
+    this.sessionVersion += 1;
+    this.profile = null;
+    this.isLoadingProfile = false;
+    this.profileError = null;
+    this.profileSubmitError = '';
+    this.isEditingProfile = false;
+    this.isSavingProfile = false;
+    this.passwordSubmitted = false;
+    this.isChangingPassword = false;
+    this.passwordSubmitError = '';
+    this.passwordForm.reset();
+    this.profileForm.reset();
+    this.addresses = [];
+    this.isLoadingAddresses = false;
+    this.addressError = null;
+    this.addressActionError = '';
+    this.showAddressForm = false;
+    this.editingAddressId = null;
+    this.isSavingAddress = false;
+    this.isAddressMutating = false;
+    this.addressForm.reset();
+    this.authService.clearSession();
+    this.cartService.clearCurrentUser();
+    this.wishlistService.clearCurrentUser();
+    this.store.dispatch(logout());
+  }
+
+  private isCurrentSession(sessionToken: string, sessionVersion: number): boolean {
+    return sessionVersion === this.sessionVersion &&
+      this.authService.hasAccessToken() &&
+      this.authService.getAccessToken() === sessionToken;
+  }
+
+  private syncAuthenticatedUser(profile: CustomerProfile): void {
+    this.currentUser$.pipe(
+      take(1),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe((currentUser) => {
+      const verifiedUser: user = {
+        ...(currentUser ?? { name: profile.name, email: profile.email }),
+        id: profile.id,
+        name: profile.name,
+        email: profile.email,
+        phone: profile.phoneNumber ?? undefined
+      };
+      this.authService.persistUser(verifiedUser);
+      this.store.dispatch(hydrateAuth({ user: verifiedUser }));
+    });
+  }
+
+  private describeAddressLoadError(error: unknown): string {
+    const httpError = error as { status?: number; error?: { code?: string } };
+    if (httpError?.status === 401 || httpError?.error?.code === 'INVALID_SESSION') {
+      return 'Your session has expired. Please sign in again.';
+    }
+    if (httpError?.status === 0) {
+      return 'Unable to reach the store. Please check your connection and retry.';
+    }
+    return 'Unable to load your saved addresses. Please try again.';
+  }
+
+  private describeAddressMutationError(error: unknown, fallback: string): string {
+    const httpError = error as {
+      status?: number;
+      error?: { code?: string; detail?: string; errors?: Record<string, string[]> };
+    };
+    const validationMessage = this.extractValidationMessage(httpError?.error?.errors);
+    if (validationMessage) {
+      return validationMessage;
+    }
+    if (httpError?.status === 401 || httpError?.error?.code === 'INVALID_SESSION') {
+      return 'Your session has expired. Please sign in again.';
+    }
+    if (httpError?.status === 404 || httpError?.error?.code === 'ADDRESS_NOT_FOUND') {
+      return 'This address is no longer available. Please refresh your saved addresses.';
+    }
+    if (httpError?.status === 0) {
+      return 'Unable to reach the store. Please check your connection.';
+    }
+    if (httpError?.status === 400 && httpError.error?.detail) {
+      return httpError.error.detail;
+    }
+    return fallback;
+  }
+
+  private describeProfileLoadError(error: unknown): string {
+    const httpError = error as { status?: number; error?: { code?: string } };
+    if (httpError?.status === 401 || httpError?.error?.code === 'INVALID_SESSION') {
+      return 'Your session has expired. Please sign in again.';
+    }
+    if (httpError?.status === 403) {
+      return 'Your account is not permitted to access this profile.';
+    }
+    if (httpError?.status === 0) {
+      return 'Unable to reach the store. Please check your connection.';
+    }
+    return 'Unable to load your profile. Please try again.';
+  }
+
+  private describeProfileMutationError(error: unknown): string {
+    const httpError = error as {
+      status?: number;
+      error?: { code?: string; errors?: Record<string, string[]> };
+    };
+    const validationMessage = this.extractValidationMessage(httpError?.error?.errors);
+    if (validationMessage) {
+      return validationMessage;
+    }
+    if (httpError?.status === 401 || httpError?.error?.code === 'INVALID_SESSION') {
+      return 'Your session has expired. Please sign in again.';
+    }
+    if (httpError?.status === 0) {
+      return 'Unable to reach the store. Please check your connection.';
+    }
+    return 'Unable to update your profile. Please try again.';
+  }
+
+  private describePasswordError(error: unknown): string {
+    const httpError = error as {
+      status?: number;
+      error?: {
+        code?: string;
+        detail?: string;
+        errors?: Record<string, string[]>;
+      };
+    };
+    if (httpError?.error?.code === 'INVALID_CURRENT_PASSWORD') {
+      return 'Current password is incorrect.';
+    }
+    const validationMessage = this.extractValidationMessage(httpError?.error?.errors);
+    if (validationMessage) {
+      return validationMessage;
+    }
+    if (httpError?.status === 401 || httpError?.error?.code === 'INVALID_SESSION') {
+      return 'Your session has expired. Please sign in again.';
+    }
+    if (httpError?.status === 0) {
+      return 'Unable to reach the store. Please check your connection.';
+    }
+    if (httpError?.status === 400 && httpError.error?.detail) {
+      return httpError.error.detail;
+    }
+    return 'Unable to change your password. Please try again.';
+  }
+
+  private extractValidationMessage(errors?: Record<string, string[]>): string {
+    if (!errors) {
+      return '';
+    }
+    for (const messages of Object.values(errors)) {
+      if (Array.isArray(messages) && messages.length > 0) {
+        return messages[0];
+      }
+    }
+    return '';
+  }
 }
+
+const passwordsMatchValidator: ValidatorFn = (control: AbstractControl): ValidationErrors | null => {
+  const password = control.get('newPassword')?.value;
+  const confirmPassword = control.get('confirmPassword')?.value;
+  return password === confirmPassword ? null : { passwordMismatch: true };
+};
+
+const passwordValidator: ValidatorFn = (control: AbstractControl): ValidationErrors | null => {
+  const value = String(control.value ?? '');
+  if (!value) return { required: true };
+  if (value.length < 8) return { minlength: true };
+  if (value.length > 128) return { maxlength: true };
+  if (!/[A-Z]/.test(value)) return { uppercase: true };
+  if (!/[a-z]/.test(value)) return { lowercase: true };
+  if (!/\d/.test(value)) return { number: true };
+  return /[^A-Za-z0-9]/.test(value) ? null : { specialCharacter: true };
+};

@@ -1,10 +1,11 @@
+export type UserRole = 'customer' | 'admin';
+
 export interface user {
     id?: number | string;
     name: string;
     email: string;
-    password?: string;
     phone?: string;
-    role?:'customer' | 'admin';
+    role?: UserRole;
     isBlocked?: boolean;
 }
 

@@ -1,19 +1,24 @@
 import { createAction, props } from '@ngrx/store';
 import { Products } from '../models/product.model';
 
-export const hydrateWishlist = createAction(
-  '[Wishlist] Hydrate Wishlist',
+export const resetWishlist = createAction('[Wishlist] Reset');
+
+export const loadWishlist = createAction('[Wishlist] Load Wishlist');
+export const loadWishlistSuccess = createAction(
+  '[Wishlist] Load Wishlist Success',
   props<{ products: Products[] }>()
 );
-
-export const toggleWishlist = createAction(
-  '[Wishlist] Toggle Wishlist',
-  props<{ product: Products }>()
+export const loadWishlistFailure = createAction(
+  '[Wishlist] Load Wishlist Failure',
+  props<{ error: string }>()
 );
 
-export const removeFromWishlist = createAction(
-  '[Wishlist] Remove From Wishlist',
-  props<{ productId: string | number }>()
+export const wishlistMutationStarted = createAction('[Wishlist] Mutation Started');
+export const wishlistMutationSuccess = createAction(
+  '[Wishlist] Mutation Success',
+  props<{ products: Products[] }>()
 );
-
-export const clearWishlist = createAction('[Wishlist] Clear Wishlist');
+export const wishlistMutationFailure = createAction(
+  '[Wishlist] Mutation Failure',
+  props<{ error: string }>()
+);

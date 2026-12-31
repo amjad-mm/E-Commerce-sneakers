@@ -237,7 +237,7 @@
                 <!-- Payment Method -->
                 <td class="sr-td-payment">
                   <span class="sr-payment-badge">
-                    {{ order.paymentMethod === 'online-payment' ? 'ONLINE' : 'COD' }}
+                    {{ paymentMethodLabel(order.paymentMethod) }} // {{ (order.paymentStatus || 'pending') | uppercase }}
                   </span>
                 </td>
 

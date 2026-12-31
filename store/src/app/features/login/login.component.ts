@@ -1,4 +1,5 @@
 import { Component, OnInit } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { NgIf } from '@angular/common';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -110,8 +111,39 @@ export class LoginComponent implements OnInit {
         this.isAccountBanned = false;
         this.finishLogin(foundUser);
       },
-      error: () => {
+      error: (error: HttpErrorResponse) => {
         this.isLoading = false;
+        const code = error.error?.code;
+
+        if (error.status === 403 && code === 'ACCOUNT_BLOCKED') {
+          this.isAccountBanned = true;
+          this.bannedAccountEmail = error.error?.email || email.trim();
+          this.serverError = 'THIS ACCOUNT / ID HAS BEEN BANNED OR BLOCKED BY ADMINISTRATION. ACCESS DENIED.';
+          this.notificationService.show(
+            'This account has been banned or blocked by administration. Access denied.',
+            'error'
+          );
+          return;
+        }
+
+        if (error.status === 401) {
+          this.isAccountBanned = false;
+          this.serverError = 'Invalid email or password.';
+          return;
+        }
+
+        if (error.status === 423) {
+          this.isAccountBanned = false;
+          this.serverError = 'This account is temporarily locked. Please try again later.';
+          return;
+        }
+
+        if (error.status === 429) {
+          this.isAccountBanned = false;
+          this.serverError = 'Too many attempts. Please try again later.';
+          return;
+        }
+
         this.serverError = 'Unable to reach the authentication database.';
       }
     });
@@ -119,7 +151,7 @@ export class LoginComponent implements OnInit {
 
   private finishLogin(loggedInUser: user): void {
     this.store.dispatch(loginSuccess({ user: loggedInUser }));
-    localStorage.setItem('currentUser', JSON.stringify(loggedInUser));
+    this.authService.persistUser(loggedInUser);
     this.cartService.setUser(loggedInUser.email);
     this.wishlistService.setUser(loggedInUser.email);
 

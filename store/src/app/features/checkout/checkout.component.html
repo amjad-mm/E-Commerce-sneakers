@@ -101,12 +101,27 @@
 
           <div class="sr-panel__body">
 
+            @if (isLoadingAddresses) {
+              <div class="sr-address-loading" role="status">
+                <span>RETRIEVING SAVED DELIVERY COORDINATES...</span>
+              </div>
+            }
+
+            @if (addressLoadError && !isLoadingAddresses) {
+              <div class="sr-address-load-error" role="alert">
+                <p>{{ addressLoadError }}</p>
+                <button type="button" class="sr-btn sr-btn--sm sr-btn--secondary" (click)="retryLoadAddresses()">
+                  RETRY ADDRESS SYNC
+                </button>
+              </div>
+            }
+
             <!-- Case A: Saved Address Selected -->
             @if (selectedSavedAddress && !isEnteringManualAddress && !isChangingAddress) {
               <div class="sr-saved-selected-box">
                 <div class="sr-saved-selected__header">
                   <span class="sr-type-badge">
-                    {{ selectedSavedAddress.type === 'home' ? '⌂ HOME' : '🏢 OFFICE' }}
+                    {{ getAddressTypeLabel(selectedSavedAddress.addressType) }}
                   </span>
                   @if (selectedSavedAddress.isDefault) {
                     <span class="sr-default-tag">★ DEFAULT ADDRESS</span>
@@ -121,9 +136,9 @@
                     @if (selectedSavedAddress.landmark) { <br /><em>Landmark: {{ selectedSavedAddress.landmark }}</em> }
                   </p>
                   <p class="sr-saved-locality">
-                    {{ selectedSavedAddress.city }}, {{ selectedSavedAddress.state }} - <b>{{ selectedSavedAddress.pincode }}</b>
+                    {{ selectedSavedAddress.city }}, {{ selectedSavedAddress.state }} - <b>{{ selectedSavedAddress.postalCode }}</b>, {{ selectedSavedAddress.country }}
                   </p>
-                  <p class="sr-saved-phone">Phone: {{ selectedSavedAddress.phone }}</p>
+                  <p class="sr-saved-phone">Phone: {{ selectedSavedAddress.phoneNumber }}</p>
                 </div>
 
                 <div class="sr-saved-selected__actions">
@@ -151,12 +166,12 @@
                   @for (addr of savedAddresses; track addr.id) {
                     <div class="sr-picker-card" [class.sr-picker-card--active]="selectedSavedAddress?.id === addr.id">
                       <div class="sr-picker-card__top">
-                        <span class="sr-type-badge">{{ addr.type === 'home' ? '⌂ HOME' : '🏢 OFFICE' }}</span>
+                        <span class="sr-type-badge">{{ getAddressTypeLabel(addr.addressType) }}</span>
                         @if (addr.isDefault) { <span class="sr-default-tag">★ DEFAULT</span> }
                       </div>
                       <strong>{{ addr.fullName }}</strong>
-                      <p class="sr-picker-text">{{ addr.addressLine1 }}, {{ addr.city }}, {{ addr.state }} - {{ addr.pincode }}</p>
-                      <small>Phone: {{ addr.phone }}</small>
+                      <p class="sr-picker-text">{{ addr.addressLine1 }}, {{ addr.city }}, {{ addr.state }} - {{ addr.postalCode }}, {{ addr.country }}</p>
+                      <small>Phone: {{ addr.phoneNumber }}</small>
                       <button type="button" class="sr-btn sr-btn--lime sr-mt-2" (click)="chooseSavedAddress(addr)">
                         USE THIS ADDRESS
                       </button>
@@ -263,7 +278,7 @@
           </div>
 
           <div class="sr-panel__body">
-            <p class="sr-payment-desc">Select your payment method below. All options are protected by encrypted protocols.</p>
+            <p class="sr-payment-desc">Choose how you intend to pay. This store records your selected method but does not process online payments; payment remains pending after order placement.</p>
 
             <div class="sr-payment-options">
 
@@ -272,7 +287,7 @@
                 <div class="sr-pay-card__top">
                   <input type="radio" formControlName="paymentMethod" value="upi" class="sr-radio" />
                   <span class="sr-pay-card__title">INSTANT UPI</span>
-                  <span class="sr-pay-card__badge sr-pay-card__badge--lime">⚡ FASTEST</span>
+                  <span class="sr-pay-card__badge sr-pay-card__badge--lime">PAYMENT PENDING</span>
                 </div>
                 <p class="sr-pay-card__sub">Google Pay • PhonePe • Paytm • BHIM • Any UPI App</p>
               </label>
@@ -282,7 +297,7 @@
                 <div class="sr-pay-card__top">
                   <input type="radio" formControlName="paymentMethod" value="card" class="sr-radio" />
                   <span class="sr-pay-card__title">CREDIT / DEBIT CARD</span>
-                  <span class="sr-pay-card__badge">SECURE 256-BIT</span>
+                  <span class="sr-pay-card__badge">PAYMENT PENDING</span>
                 </div>
                 <p class="sr-pay-card__sub">Visa • Mastercard • RuPay • American Express</p>
               </label>
@@ -303,23 +318,23 @@
             <div class="sr-pay-instruction-box">
               @if (checkoutForm.controls.paymentMethod.value === 'upi') {
                 <div class="sr-pay-info">
-                  <span class="sr-pay-info__tag">[UPI PROTOCOL READY]</span>
-                  <p>Once you authorize the order, our dynamic UPI gateway will generate a single-use payment intent or QR code for instant confirmation.</p>
+                  <span class="sr-pay-info__tag">[UPI METHOD RECORDED]</span>
+                  <p>Your order will be saved with UPI selected and payment pending. No online charge is initiated by this store; arrange payment separately after confirmation.</p>
                 </div>
               } @else if (checkoutForm.controls.paymentMethod.value === 'card' || checkoutForm.controls.paymentMethod.value === 'online-payment') {
                 <div class="sr-pay-info">
-                  <span class="sr-pay-info__tag">[TOKENIZED CARD PROCESSOR READY]</span>
-                  <p>PCI-DSS Level 1 encrypted card checkout will handle verification. No credit or debit credentials are ever stored on raw servers.</p>
+                  <span class="sr-pay-info__tag">[CARD METHOD RECORDED]</span>
+                  <p>Your order will be saved with card selected and payment pending. No card details are collected or charged online by this store.</p>
                 </div>
               } @else {
                 <div class="sr-pay-info">
                   <span class="sr-pay-info__tag">[DOORSTEP DISPATCH READY]</span>
-                  <p>No upfront charge. Please ensure exact payment or UPI app is ready when the courier arrives at your delivery coordinates.</p>
+                  <p>No upfront charge. Payment remains pending until collection at delivery; ensure cash or your preferred method is ready when the courier arrives.</p>
                 </div>
               }
             </div>
 
-            <p class="sr-payment__note">NO HIDDEN SURCHARGES // ALL IMPORT AND GST CHARGES CALCULATED AT CHECKOUT</p>
+            <p class="sr-payment__note">NO HIDDEN SURCHARGES // ITEM PRICES, SHIPPING AND TOTAL ARE RECALCULATED ON THE SERVER AT ORDER PLACEMENT</p>
           </div>
         </section>
 
@@ -386,11 +401,13 @@
           type="button"
           class="sr-submit"
           (click)="submit()"
-          [disabled]="checkoutForm.invalid || isSubmitting"
+          [disabled]="checkoutForm.invalid || isSubmitting || isCartLoading || isLoadingAddresses"
         >
           <span class="sr-submit__pulse-beacon" aria-hidden="true"></span>
           <span>
-            @if (isSubmitting) {
+            @if (isCartLoading) {
+              SYNCING BAG...
+            } @else if (isSubmitting) {
               AUTHORIZING DISPATCH...
             } @else {
               AUTHORIZE ORDER [{{ total | currency:'INR':'symbol':'1.0-0' }}] →

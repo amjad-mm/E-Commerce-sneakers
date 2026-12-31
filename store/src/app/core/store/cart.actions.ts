@@ -1,25 +1,24 @@
 import { createAction, props } from '@ngrx/store';
-import { Products } from '../models/product.model';
-import { CartItem } from '../models/cart.model';
+import { CartSnapshot } from '../models/cart.model';
 
-export const hydrateCart = createAction(
-  '[Cart] Hydrate Cart',
-  props<{ items: CartItem[] }>()
+export const resetCart = createAction('[Cart] Reset');
+
+export const loadCart = createAction('[Cart] Load Cart');
+export const loadCartSuccess = createAction(
+  '[Cart] Load Cart Success',
+  props<{ cart: CartSnapshot }>()
+);
+export const loadCartFailure = createAction(
+  '[Cart] Load Cart Failure',
+  props<{ error: string }>()
 );
 
-export const addToCart = createAction(
-  '[Cart] Add To Cart',
-  props<{ product: Products }>()
+export const cartMutationStarted = createAction('[Cart] Mutation Started');
+export const cartMutationSuccess = createAction(
+  '[Cart] Mutation Success',
+  props<{ cart: CartSnapshot }>()
 );
-
-export const updateQuantity = createAction(
-  '[Cart] Update Quantity',
-  props<{ productId: string | number; quantity: number }>()
+export const cartMutationFailure = createAction(
+  '[Cart] Mutation Failure',
+  props<{ error: string }>()
 );
-
-export const removeFromCart = createAction(
-  '[Cart] Remove From Cart',
-  props<{ productId: string | number }>()
-);
-
-export const clearCart = createAction('[Cart] Clear Cart');

@@ -1,103 +1,12 @@
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable, catchError, map, of, throwError } from 'rxjs';
-import { Products } from '../models/product.model';
+import { Observable, catchError, map } from 'rxjs';
 import { environment } from '../../../environments/environment';
-
-const FALLBACK_CATALOG: Products[] = [
-  {
-    id: '1',
-    name: 'Pegasus Trail 4 GORE-TEX',
-    brand: 'Nike',
-    price: 14495,
-    image: '/asset/products/product1.png',
-    images: [
-      '/asset/products/product1.png',
-      '/asset/products/product1-1.jpg',
-      '/asset/products/product1-2.jpg'
-    ],
-    description: 'Waterproof trail runner engineered for transitions between road and rugged terrain. Built with a GORE-TEX membrane, responsive Nike React foam cushioning, and an all-terrain lugged rubber outsole.',
-    category: 'Running',
-    tag: 'TRAIL ESSENTIAL',
-    sku: 'NK-DJ7926-001',
-    weight: '298G',
-    colorway: 'BLACK / REFLECTIVE / VOLT',
-    spec: 'REACT FOAM // GORE-TEX MEMBRANE',
-    theme: 'lime'
-  },
-  {
-    id: '2',
-    name: 'Ultraboost Light',
-    brand: 'Adidas',
-    price: 18999,
-    image: '/asset/products/product2.png',
-    images: [
-      '/asset/products/product2.png'
-    ],
-    description: 'High-mileage performance road runner engineered with 30% lighter Light Boost cushioning. Features a foot-wrapping PRIMEKNIT+ textile upper and a Continental™ Better Rubber outsole for superior traction.',
-    category: 'Running',
-    tag: 'MAX CUSHIONING',
-    sku: 'AD-HQ6339-WHT',
-    weight: '293G',
-    colorway: 'CLOUD WHITE / CORE BLACK / MINT',
-    spec: 'LIGHT BOOST // CONTINENTAL™ RUBBER',
-    theme: 'blue'
-  },
-  {
-    id: '3',
-    name: 'Dunk Low Retro',
-    brand: 'Nike',
-    price: 8695,
-    image: '/asset/products/product3.png',
-    images: [
-      '/asset/products/product3.png'
-    ],
-    description: 'Iconic basketball shoe turned streetwear staple with crisp leather overlays and vintage styling. Finished with a padded low-cut collar, perforated toe box ventilation, and classic rubber cupsole traction.',
-    category: 'Lifestyle',
-    tag: 'HERITAGE CLASSIC',
-    sku: 'NK-DD1391-100',
-    weight: '410G',
-    colorway: 'WHITE / BLACK / NEUTRAL',
-    spec: 'PREMIUM LEATHER // RUBBER CUPSOLE',
-    theme: 'peach'
-  },
-  {
-    id: '4',
-    name: '2002R Triple Black',
-    brand: 'New Balance',
-    price: 13999,
-    image: '/asset/products/product4.png',
-    images: [
-      '/asset/products/product4.png'
-    ],
-    description: 'Modern technical runner clad in a stealth monochromatic execution. Combines premium suede and breathable mesh uppers with an ABZORB midsole and Stability Web arch support for exceptional shock absorption.',
-    category: 'Lifestyle',
-    tag: 'STREETWEAR STAPLE',
-    sku: 'NB-ML2002RK-BLK',
-    weight: '385G',
-    colorway: 'TRIPLE BLACK / PHANTOM',
-    spec: 'ABZORB MIDSOLE // N-ERGY OUTSOLE',
-    theme: 'dark'
-  },
-  {
-    id: '5',
-    name: 'GEL-Kayano 14',
-    brand: 'ASICS',
-    price: 14999,
-    image: '/asset/products/product5.png',
-    images: [
-      '/asset/products/product5.png'
-    ],
-    description: 'Late-2000s technical running silhouette reimagined for lifestyle wear. Delivers signature retro aesthetics alongside visible rearfoot and forefoot GEL™ technology cushioning and a TRUSSTIC™ support chassis.',
-    category: 'Lifestyle',
-    tag: 'ARCHIVE RUNNER',
-    sku: 'AS-1201A019-105',
-    weight: '330G',
-    colorway: 'CREAM / PURE SILVER / PLUM',
-    spec: 'GEL™ TECHNOLOGY // TRUSSTIC™ SUPPORT',
-    theme: 'purple'
-  }
-];
+import {
+  ProductListResponse,
+  ProductQuery,
+  Products
+} from '../models/product.model';
 
 @Injectable({
   providedIn: 'root'
@@ -106,39 +15,65 @@ export class ProductService {
   private readonly http = inject(HttpClient);
   private readonly apiUrl = `${environment.apiUrl}/products`;
 
-  getProducts(): Observable<Products[]> {
-    return this.http.get<Products[]>(this.apiUrl).pipe(
-      map((products) => {
-        if (!products || products.length === 0) {
-          return FALLBACK_CATALOG;
-        }
-        return products;
-      }),
-      catchError((error) => {
-        console.warn('[ProductService] Backend API not responding, using offline fallback catalog:', error);
-        return of(FALLBACK_CATALOG);
-      })
+  getProductPage(query: ProductQuery = {}): Observable<ProductListResponse> {
+    let params = new HttpParams();
+
+    const search = query.search?.trim();
+    if (search) {
+      params = params.set('search', search);
+    }
+
+    const brand = query.brand?.trim();
+    if (brand) {
+      params = params.set('brand', brand);
+    }
+
+    if (query.categoryId != null) {
+      params = params.set('categoryId', String(query.categoryId));
+    }
+
+    if (this.isValidPrice(query.minPrice)) {
+      params = params.set('minPrice', String(query.minPrice));
+    }
+
+    if (this.isValidPrice(query.maxPrice)) {
+      params = params.set('maxPrice', String(query.maxPrice));
+    }
+
+    const sort = query.sort ?? 'latest';
+    if (sort === 'price-asc') {
+      params = params.set('sortBy', 'price').set('sortOrder', 'asc');
+    } else if (sort === 'price-desc') {
+      params = params.set('sortBy', 'price').set('sortOrder', 'desc');
+    } else {
+      params = params.set('sortBy', 'id').set('sortOrder', 'desc');
+    }
+
+    const page = this.toPositiveInteger(query.page, 1);
+    const pageSize = Math.min(100, this.toPositiveInteger(query.pageSize, 10));
+    params = params.set('page', String(page)).set('pageSize', String(pageSize));
+
+    return this.http.get<ProductListResponse>(this.apiUrl, { params });
+  }
+
+  getBrands(): Observable<string[]> {
+    return this.http.get<string[]>(`${this.apiUrl}/brands`);
+  }
+
+  // Preserved for existing callers that only need the first page of products.
+  getProducts(categoryId?: number): Observable<Products[]> {
+    return this.getProductPage({ categoryId }).pipe(
+      map((response) => response.data)
     );
   }
 
   getProductById(id: string | number): Observable<Products> {
-    const idStr = String(id);
-    return this.http.get<Products>(`${this.apiUrl}/${idStr}`).pipe(
-      catchError((error) => {
-        // Only return from fallback catalog if the requested ID genuinely matches a fallback item
-        const found = FALLBACK_CATALOG.find((p) => String(p.id) === idStr);
-        if (found) {
-          return of(found);
-        }
-        // Never return a different product (like FALLBACK_CATALOG[0]) when the record is not found.
-        return throwError(() => error);
-      })
-    );
+    return this.http.get<Products>(`${this.apiUrl}/${id}`);
   }
 
   createProduct(product: Omit<Products, 'id'> | Products): Observable<Products> {
-    // Strip manual ID so json-server generates a unique database ID
-    const { id, ...cleanProduct } = product as any;
+    // Strip manual ID so the API generates a unique database ID.
+    const { id, ...cleanProduct } = product as Products;
 
     const payload = {
       ...cleanProduct,
@@ -154,7 +89,7 @@ export class ProductService {
     return this.http.post<Products>(this.apiUrl, payload);
   }
 
-  // Alias for backward compatibility
+  // Alias for backward compatibility.
   createproduct(product: Omit<Products, 'id'> | Products): Observable<Products> {
     return this.createProduct(product);
   }
@@ -171,5 +106,17 @@ export class ProductService {
   deleteProduct(id: string | number): Observable<void> {
     const idStr = String(id);
     return this.http.delete<void>(`${this.apiUrl}/${idStr}`);
+  }
+
+  private isValidPrice(value: number | null | undefined): value is number {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  }
+
+  private toPositiveInteger(value: number | undefined, fallback: number): number {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return fallback;
+    }
+
+    return Math.max(1, Math.floor(value));
   }
 }

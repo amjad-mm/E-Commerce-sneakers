@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable } from 'rxjs';
-import { Order } from '../models/order.model';
+import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
+import { Observable, map } from 'rxjs';
+import { Order, PagedOrders } from '../models/order.model';
 import { environment } from '../../../environments/environment';
 
 @Injectable({
@@ -11,33 +11,53 @@ export class OrderService {
   private readonly http = inject(HttpClient);
   private readonly apiUrl = `${environment.apiUrl}/orders`;
 
-  createOrder(order: Order): Observable<Order> {
-    return this.http.post<Order>(this.apiUrl, order);
+  createOrder(order: Order, idempotencyKey?: string): Observable<Order> {
+    const payload = order.addressId
+      ? {
+          addressId: order.addressId,
+          paymentMethod: order.paymentMethod
+        }
+      : {
+          manualAddress: order.manualAddress,
+          paymentMethod: order.paymentMethod
+        };
+
+    let headers = new HttpHeaders();
+    if (idempotencyKey) {
+      headers = headers.set('Idempotency-Key', idempotencyKey);
+    }
+
+    return this.http.post<Order>(this.apiUrl, payload, { headers });
+  }
+
+  getOrders(page = 1, pageSize = 20): Observable<PagedOrders> {
+    const params = new HttpParams()
+      .set('page', String(page))
+      .set('pageSize', String(pageSize));
+    return this.http.get<PagedOrders>(this.apiUrl, { params });
   }
 
   getOrderById(id: string): Observable<Order> {
-    return this.http.get<Order>(`${this.apiUrl}/${id}`);
+    return this.http.get<Order>(`${this.apiUrl}/${encodeURIComponent(id)}`);
   }
 
-  getOrdersByUser(userEmail: string): Observable<Order[]> {
-    return this.http.get<Order[]>(this.apiUrl, {
-      params: { userEmail }
-    });
+  getOrdersByUser(_userEmail: string): Observable<Order[]> {
+    return this.getOrders(1, 50).pipe(map((response) => response.items ?? []));
   }
 
   getAllOrders(): Observable<Order[]> {
-    return this.http.get<Order[]>(this.apiUrl);
+    return this.getOrders(1, 50).pipe(map((response) => response.items ?? []));
   }
 
   updateOrderStatus(id: string, status: Order['status']): Observable<Order> {
-    return this.http.patch<Order>(`${this.apiUrl}/${id}`, { status });
+    return this.http.patch<Order>(`${this.apiUrl}/${encodeURIComponent(id)}`, { status });
   }
 
   updateOrder(id: string, partial: Partial<Order>): Observable<Order> {
-    return this.http.patch<Order>(`${this.apiUrl}/${id}`, partial);
+    return this.http.patch<Order>(`${this.apiUrl}/${encodeURIComponent(id)}`, partial);
   }
 
   deleteOrder(id: string): Observable<void> {
-    return this.http.delete<void>(`${this.apiUrl}/${id}`);
+    return this.http.delete<void>(`${this.apiUrl}/${encodeURIComponent(id)}`);
   }
 }

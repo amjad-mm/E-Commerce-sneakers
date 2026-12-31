@@ -243,7 +243,8 @@
                   class="sr-pview-wish-btn"
                   [class.sr-pview-wish-btn--active]="isWishlisted(product.id)"
                   (click)="toggleWishlist(product)"
-                  [disabled]="isProcessing"
+                  [disabled]="isProcessing || isWishlistMutating"
+                  [attr.aria-busy]="isWishlistMutating"
                   title="Save silhouette to wishlist"
                 >
                   <span class="sr-wish-heart">♥</span>
